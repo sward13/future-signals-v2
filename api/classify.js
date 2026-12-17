@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import OpenAI from 'openai';
 import { cronSecretOk, bearerToken } from '../server-lib/cron-auth.js';
-import { chatModel } from '../server-lib/ai-models.js';
+import { chatModel, chatParams } from '../server-lib/ai-models.js';
 
 export const config = {
   maxDuration: 60,
@@ -93,7 +93,7 @@ export default async function handler(req, res) {
         const chunkResults = await Promise.allSettled(
           chunk.map((candidate) =>
             openai.chat.completions.create({
-              model: chatModel('fast'),
+              ...chatParams('fast'),
               max_completion_tokens: 300,
               messages: [
                 { role: 'system', content: SYSTEM_PROMPT },

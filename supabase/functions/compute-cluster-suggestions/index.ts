@@ -16,7 +16,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 // Pure dedupe decision logic — shared with node:test (see server-lib/clusterSuggestionDedup.test.js).
 import { planNewClusterDedup } from "../../../server-lib/clusterSuggestionDedup.js";
-import { chatModel } from "../../../server-lib/ai-models.js";
+import { chatParams } from "../../../server-lib/ai-models.js";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -35,7 +35,7 @@ const SENSITIVITY_THRESHOLDS: Record<string, number> = {
 };
 
 const OPENAI_API_URL = "https://api.openai.com/v1/chat/completions";
-const OPENAI_MODEL   = chatModel("synthesis");
+const OPENAI_CHAT_PARAMS = chatParams("synthesis");
 const OPENAI_EMBED_URL   = "https://api.openai.com/v1/embeddings";
 const OPENAI_EMBED_MODEL = "text-embedding-3-small";
 
@@ -869,7 +869,7 @@ Bad examples (never use this style):
       "Authorization": `Bearer ${Deno.env.get("OPENAI_API_KEY")}`,
     },
     body: JSON.stringify({
-      model:      OPENAI_MODEL,
+      ...OPENAI_CHAT_PARAMS,
       max_completion_tokens: 512,
       messages:   [{ role: "user", content: prompt }],
     }),
@@ -941,7 +941,7 @@ Respond with a single sentence of no more than 20 words. No preamble.`;
         "Authorization": `Bearer ${Deno.env.get("OPENAI_API_KEY")}`,
       },
       body: JSON.stringify({
-        model:      OPENAI_MODEL,
+        ...OPENAI_CHAT_PARAMS,
         max_completion_tokens: 128,
         messages:   [{ role: "user", content: prompt }],
       }),

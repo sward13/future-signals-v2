@@ -10,12 +10,12 @@
  */
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { chatModel } from "../../../server-lib/ai-models.js";
+import { chatParams } from "../../../server-lib/ai-models.js";
 
 const SIMILARITY_THRESHOLD = 0.55;
 const MAX_PER_CATEGORY     = 5;
 const OPENAI_API_URL       = "https://api.openai.com/v1/chat/completions";
-const OPENAI_MODEL         = chatModel("fast");
+const OPENAI_CHAT_PARAMS = chatParams("fast");
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -234,7 +234,7 @@ async function callOpenAI(prompt: string): Promise<unknown> {
       "Authorization": `Bearer ${Deno.env.get("OPENAI_API_KEY")}`,
     },
     body: JSON.stringify({
-      model:      OPENAI_MODEL,
+      ...OPENAI_CHAT_PARAMS,
       max_completion_tokens: 2048,
       messages:   [{ role: "user", content: prompt }],
     }),

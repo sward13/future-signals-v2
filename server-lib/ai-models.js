@@ -13,8 +13,16 @@
  *   synthesis — practitioner-facing writing: cluster names, descriptions and
  *               rationales (compute-cluster-suggestions).
  *
- * Env vars (both optional): OPENAI_MODEL_FAST, OPENAI_MODEL_SYNTHESIS.
- * Defaults keep current behaviour.
+ * Env vars (all optional):
+ *   OPENAI_MODEL_FAST, OPENAI_MODEL_SYNTHESIS          — model id per role
+ *   OPENAI_REASONING_FAST, OPENAI_REASONING_SYNTHESIS  — reasoning_effort per role
+ *     (none | minimal | low | medium | high). Unset = the parameter is not sent,
+ *     which gpt-4o-mini requires (it rejects reasoning_effort). Newer models
+ *     reason at a default effort when it's omitted — e.g. gpt-6-luna defaults
+ *     to medium — so set the matching OPENAI_REASONING_* when you set a newer
+ *     model, or a tiny output budget (api/scan.js) comes back empty.
+ * Defaults keep current behaviour. Call sites use chatParams(role), which
+ * returns { model, reasoning_effort? } to spread into the request body.
  *
  * A swap has to be set in TWO places per environment (staging and prod):
  *   - Vercel env vars        → api/scan.js, api/classify.js
@@ -46,6 +54,13 @@ const ENV_VARS = Object.freeze({
   synthesis: 'OPENAI_MODEL_SYNTHESIS',
 });
 
+const REASONING_ENV_VARS = Object.freeze({
+  fast: 'OPENAI_REASONING_FAST',
+  synthesis: 'OPENAI_REASONING_SYNTHESIS',
+});
+
+export const REASONING_EFFORTS = Object.freeze(['none', 'minimal', 'low', 'medium', 'high']);
+
 function readEnv(name) {
   const deno = globalThis.Deno;
   if (deno?.env?.get) return deno.env.get(name);
@@ -61,4 +76,25 @@ export function chatModel(role, getEnv = readEnv) {
   if (!Object.hasOwn(DEFAULT_MODELS, role)) throw new Error(`chatModel: unknown role "${role}"`);
   const override = getEnv(ENV_VARS[role])?.trim();
   return override || DEFAULT_MODELS[role];
+}
+
+/**
+ * Reasoning effort for a role, or null when unset (= don't send the parameter).
+ * An unrecognised value throws rather than silently falling back: a typo here
+ * would otherwise leave a reasoning model at its default effort.
+ */
+export function reasoningEffort(role, getEnv = readEnv) {
+  if (!Object.hasOwn(DEFAULT_MODELS, role)) throw new Error(`reasoningEffort: unknown role "${role}"`);
+  const raw = getEnv(REASONING_ENV_VARS[role])?.trim().toLowerCase();
+  if (!raw) return null;
+  if (!REASONING_EFFORTS.includes(raw)) {
+    throw new Error(`${REASONING_ENV_VARS[role]}="${raw}" is not one of ${REASONING_EFFORTS.join(', ')}`);
+  }
+  return raw;
+}
+
+/** Request-body fields for a role: { model } plus reasoning_effort when configured. */
+export function chatParams(role, getEnv = readEnv) {
+  const effort = reasoningEffort(role, getEnv);
+  return { model: chatModel(role, getEnv), ...(effort ? { reasoning_effort: effort } : {}) };
 }
