@@ -1,6 +1,6 @@
 /**
  * find-related-inputs — finds project inputs related to a cluster and classifies
- * each as 'likely', 'possible', or 'challenges' via OpenAI gpt-4o-mini.
+ * each as 'likely', 'possible', or 'challenges' via the "fast" OpenAI chat model (server-lib/ai-models.js).
  *
  * Accepts: { cluster_id: string, project_id: string }
  * Returns: { likely: Result[], possible: Result[], challenges: Result[] }
@@ -10,11 +10,12 @@
  */
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { chatModel } from "../../../server-lib/ai-models.js";
 
 const SIMILARITY_THRESHOLD = 0.55;
 const MAX_PER_CATEGORY     = 5;
 const OPENAI_API_URL       = "https://api.openai.com/v1/chat/completions";
-const OPENAI_MODEL         = "gpt-4o-mini";
+const OPENAI_MODEL         = chatModel("fast");
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",

@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import OpenAI from 'openai';
 import Parser from 'rss-parser';
 import { cronSecretOk } from '../server-lib/cron-auth.js';
+import { chatModel } from '../server-lib/ai-models.js';
 
 export const config = {
   maxDuration: 60,
@@ -62,7 +63,7 @@ const RELEVANCE_SYSTEM_PROMPT =
 async function checkRelevance(title, summaryRaw, sourceName) {
   try {
     const resp = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+      model: chatModel('fast'),
       max_tokens: 1,
       messages: [
         { role: 'system', content: RELEVANCE_SYSTEM_PROMPT },
