@@ -15,7 +15,6 @@ import { chatParams } from "../../../server-lib/ai-models.js";
 const SIMILARITY_THRESHOLD = 0.55;
 const MAX_PER_CATEGORY     = 5;
 const OPENAI_API_URL       = "https://api.openai.com/v1/chat/completions";
-const OPENAI_CHAT_PARAMS = chatParams("fast");
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -74,6 +73,11 @@ serve(async (req: Request) => {
   try {
     const callerWorkspaceId = await getCallerWorkspaceId(req, supabase);
     if (!callerWorkspaceId) return respond({ error: "Unauthorised" }, 401);
+
+    // Validate the model config per request (not at module load): a bad
+    // OPENAI_MODEL_* / OPENAI_REASONING_* secret then returns a normal error
+    // response with CORS headers instead of failing the function at boot.
+    chatParams("fast");
 
     const { cluster_id, project_id } = await req.json() as {
       cluster_id: string;
@@ -234,7 +238,7 @@ async function callOpenAI(prompt: string): Promise<unknown> {
       "Authorization": `Bearer ${Deno.env.get("OPENAI_API_KEY")}`,
     },
     body: JSON.stringify({
-      ...OPENAI_CHAT_PARAMS,
+      ...chatParams("fast"),
       max_completion_tokens: 2048,
       messages:   [{ role: "user", content: prompt }],
     }),

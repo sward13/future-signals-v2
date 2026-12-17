@@ -55,34 +55,40 @@ function isCommercialUrl(url) {
 // Returns true (insert) on "1" or on any failure — fail open so a flaky API
 // call never blocks ingestion. Returns false only on a confident "0".
 
-async function checkRelevance(title, summaryRaw, sourceName) {
+async function checkRelevance(title, summaryRaw, sourceName, fastParams, results) {
   try {
     const resp = await openai.chat.completions.create({
-      ...chatParams('fast'),
+      ...fastParams,
       max_completion_tokens: 1,
       messages: [
         { role: 'system', content: RELEVANCE_SYSTEM_PROMPT },
         { role: 'user',   content: scannerUserMessage(title, summaryRaw) },
       ],
     });
-    const answer = resp.choices[0]?.message?.content?.trim();
+    const choice = resp.choices[0];
+    const answer = choice?.message?.content?.trim();
     if (answer === '0') {
       console.debug(`[scan] rejected: ${title} (${sourceName})`);
       return false;
     }
+    if (answer !== '1') {
+      // Still fails open, but counted and logged: an empty reply or
+      // finish_reason "length" usually means a reasoning model spent the
+      // 1-token budget on hidden reasoning (set OPENAI_REASONING_FAST), and
+      // left silent it would let every article through unfiltered.
+      results.relevance_unreadable = (results.relevance_unreadable || 0) + 1;
+      console.error(`[scan] relevance reply unreadable for "${title}" (finish_reason=${choice?.finish_reason ?? 'none'}, content=${JSON.stringify(answer ?? null)})`);
+    }
     return true;
   } catch (err) {
     // Fail open — a flaky relevance check never blocks ingestion
+    results.relevance_errors = (results.relevance_errors || 0) + 1;
     console.error(`[scan] relevance check failed for "${title}":`, err.message);
     return true;
   }
 }
 
-// ── Per-source fetch + dedup + filter + insert ─────────────────────────────────
-// Index note: candidates.url has a unique constraint (see 23505 handling below),
-// which implicitly creates a B-tree index — no separate CREATE INDEX needed.
-
-async function processSource(source, results) {
+async function processSource(source, results, fastParams) {
   try {
     const urlError = validateUrl(source.url);
     if (urlError) {
@@ -131,6 +137,8 @@ async function processSource(source, results) {
             item.title.trim(),
             item.contentSnippet || item.summary || null,
             source.name,
+            fastParams,
+            results,
           )
         )
       );
@@ -190,6 +198,17 @@ export default async function handler(req, res) {
     errors: [],
   };
 
+  // Resolve the model config once, outside the per-article fail-open path, so
+  // a bad OPENAI_MODEL_FAST / OPENAI_REASONING_FAST fails the run loudly
+  // instead of silently disabling the relevance filter for every article.
+  let fastParams;
+  try {
+    fastParams = chatParams('fast');
+  } catch (err) {
+    console.error('[scan] AI model config invalid:', err.message);
+    return res.status(500).json({ success: false, error: `AI model config: ${err.message}` });
+  }
+
   try {
     // Step 1: Fetch all active sources
     const { data: sources, error: sourcesError } = await supabase
@@ -200,7 +219,7 @@ export default async function handler(req, res) {
     if (sourcesError) throw sourcesError;
 
     // Step 2: Fetch + dedup all sources concurrently
-    await Promise.allSettled((sources || []).map((source) => processSource(source, results)));
+    await Promise.allSettled((sources || []).map((source) => processSource(source, results, fastParams)));
 
     // Trigger classify + embed in a separate function — fire and forget so scan
     // doesn't share its timeout budget with the AI classification phase
