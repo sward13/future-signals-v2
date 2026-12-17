@@ -82,9 +82,10 @@ test('buildJobs: articles + fixtures, usable groups only, own cluster name exclu
   assert.deepEqual(by('rationale').map((j) => j.itemId), ['assign:a1']);
 });
 
-test('buildJobs honours task selection and per-task limits', () => {
-  const jobs = buildJobs(BASELINE, FIXTURES, { tasks: ['relevance'], limit: { relevance: 1 } });
-  assert.deepEqual(jobs.map((j) => j.itemId), ['article:k1']);
+test('buildJobs honours task selection; limits trim baseline articles but never the fixtures', () => {
+  const twoArticles = { ...BASELINE, candidates: [...BASELINE.candidates, { id: 'k2', input: { title: 'T2' }, output: {} }] };
+  const jobs = buildJobs(twoArticles, FIXTURES, { tasks: ['relevance'], limit: { relevance: 1 } });
+  assert.deepEqual(jobs.map((j) => j.itemId), ['article:k1', 'fixture:promo']);
 });
 
 const r = (over) => ({ task: 'relevance', itemId: 'x', variant: 'm', repeat: 1, ok: true, latencyMs: 100, usage: { prompt_tokens: 10, completion_tokens: 1 }, check: checkRelevance('1'), expected: '1', ...over });
@@ -115,6 +116,15 @@ test('summarize: STEEPLED overlap and stock phrases for classify', () => {
   }]);
   assert.equal(row.steepledJaccard, 0.5);
   assert.equal(row.stockPhrasesPerReply, 3);
+});
+
+test('summarize: classify rejections (no summary) are left out of the stock-phrase rate', () => {
+  const base = { task: 'classify', variant: 'm', repeat: 1, ok: true, latencyMs: 1, usage: null };
+  const [row] = summarize([
+    { ...base, itemId: 'a', check: checkClassify('{"relevant":true,"steepled":["Social"],"summary":"A growing shift."}') },
+    { ...base, itemId: 'b', check: checkClassify('{"relevant":false}') },
+  ]);
+  assert.equal(row.stockPhrasesPerReply, 2);
   assert.deepEqual(stockPhraseHits('A significant SHIFT'), ['shift', 'significant']);
 });
 
@@ -136,6 +146,8 @@ test('review page escapes content, includes saved output blind, and hides the ke
   assert.ok(!html.includes('<script>alert(1)</script>'));
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   assert.ok(html.includes('Accepted name'), 'saved baseline output shown as a candidate');
-  assert.match(html, /\.reveal-label,#key\{display:none\}/);
+  assert.match(html, /#key\{display:none\}/);
+  const cards = html.slice(html.indexOf('<section>'), html.indexOf('<section id="key">'));
+  assert.ok(!cards.includes('luna') && !cards.includes('saved'), 'no model labels in the card markup');
   assert.equal(pickReply(results, 'naming', 'group:s1', 'luna').variant, 'luna');
 });

@@ -7,7 +7,10 @@
  * actually saw) is included as one more anonymous candidate where it exists.
  * The reviewer picks the best reply per item; choices stay in the browser and
  * export as JSON with the letter→model key. "Reveal" shows the key and the
- * metrics table, so look only after scoring.
+ * metrics table, so look only after scoring. Model labels are never in the
+ * card markup (Reveal writes them in from the key). The key itself is in the
+ * page script and the metrics are in the page, so blinding is honour-system
+ * against view-source — but casual copying/reader view won't unblind.
  */
 import { blindOrder } from './ai-eval.js';
 
@@ -91,9 +94,11 @@ export function buildReviewHtml({ jobs, results, variants, summary, meta }) {
       key[`${task}:${job.itemId}`] = Object.fromEntries(order.map((o) => [o.letter, o.label]));
       const cards = order.map(({ letter, label }) => {
         const inner = label === 'saved'
-          ? renderValue(task, task === 'rationale' ? job.saved : job.saved)
+          ? renderValue(task, job.saved)
           : renderReply(task, pickReply(results, task, job.itemId, label));
-        return `<div class="cand"><div class="letter">${letter}<span class="reveal-label"> · ${esc(label)}</span></div>${inner}</div>`;
+        // No model label in the markup: Reveal fills it in from KEY, so
+        // copying text or reader view can't unblind the reviewer.
+        return `<div class="cand"><div class="letter" data-letter="${letter}">${letter}</div>${inner}</div>`;
       }).join('');
       const name = `${task}:${job.itemId}`;
       const radios = [...order.map((o) => o.letter), 'Tie', 'None good']
@@ -131,7 +136,7 @@ button{font:inherit;border:1px solid var(--border);background:var(--card);color:
 .why{font-size:13px}.lbl{display:inline-block;font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-right:6px}
 .bad{color:var(--bad)}pre{white-space:pre-wrap;font-size:12px;margin:4px 0}.pick{margin-top:10px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
 .note{flex:1 1 200px;font:inherit;padding:5px 8px;border:1px solid var(--border);border-radius:7px;background:var(--card);color:var(--ink)}
-.reveal-label,#key{display:none}body.revealed .reveal-label{display:inline}body.revealed #key{display:block}
+#key{display:none}body.revealed #key{display:block}
 table{border-collapse:collapse;width:100%;font-size:12px;display:block;overflow-x:auto}th,td{border-bottom:1px solid var(--border);padding:6px 8px;text-align:left;white-space:nowrap}
 </style></head>
 <body><main>
@@ -164,7 +169,16 @@ document.querySelectorAll('.item').forEach((el) => {
   note.value = s.note || '';
   note.addEventListener('input', () => { state[id] = Object.assign({}, state[id], { note: note.value }); save(); });
 });
-document.getElementById('reveal').addEventListener('click', () => document.body.classList.toggle('revealed'));
+document.getElementById('reveal').addEventListener('click', () => {
+  if (!document.body.classList.contains('revealed') && !confirm('Reveal which model wrote each reply? Do this only after scoring.')) return;
+  const on = document.body.classList.toggle('revealed');
+  document.querySelectorAll('.item').forEach((el) => {
+    const map = KEY[el.dataset.item] || {};
+    el.querySelectorAll('.letter').forEach((l) => {
+      l.textContent = on ? l.dataset.letter + ' · ' + (map[l.dataset.letter] || '?') : l.dataset.letter;
+    });
+  });
+});
 document.getElementById('export').addEventListener('click', () => {
   const out = { runId: RUN, exportedAt: new Date().toISOString(), scores: Object.entries(state).map(([item, s]) => ({
     item, best_letter: s.best || null, best_model: s.best && KEY[item] ? (KEY[item][s.best] || s.best) : null, note: s.note || '' })), key: KEY };

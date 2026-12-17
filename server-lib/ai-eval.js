@@ -64,19 +64,20 @@ export function buildJobs(baseline, fixtures, { tasks = TASKS, limit = {} } = {}
   const want = (t) => tasks.includes(t);
   const cap = (t, list) => (Number.isInteger(limit[t]) ? list.slice(0, limit[t]) : list);
 
-  const articles = [
-    ...(baseline.candidates ?? []).map((c) => ({
-      itemId: `article:${c.id}`, title: c.input.title, summary_raw: c.input.summary_raw,
-      expectedRelevant: true, saved: c.output, source: 'baseline',
-    })),
-    ...(fixtures ?? []).map((f) => ({
-      itemId: `fixture:${f.id}`, title: f.title, summary_raw: f.summary_raw,
-      expectedRelevant: f.expected_relevant, saved: null, source: 'fixture', note: f.note ?? null,
-    })),
-  ];
+  const baselineArticles = (baseline.candidates ?? []).map((c) => ({
+    itemId: `article:${c.id}`, title: c.input.title, summary_raw: c.input.summary_raw,
+    expectedRelevant: true, saved: c.output, source: 'baseline',
+  }));
+  const fixtureArticles = (fixtures ?? []).map((f) => ({
+    itemId: `fixture:${f.id}`, title: f.title, summary_raw: f.summary_raw,
+    expectedRelevant: f.expected_relevant, saved: null, source: 'fixture', note: f.note ?? null,
+  }));
+  // --limit trims baseline articles only. The hand-labelled fixtures hold the
+  // only expected-"0" cases, so they are always included.
+  const articlesFor = (t) => [...cap(t, baselineArticles), ...fixtureArticles];
 
   if (want('relevance')) {
-    for (const a of cap('relevance', articles)) {
+    for (const a of articlesFor('relevance')) {
       jobs.push({
         task: 'relevance', itemId: a.itemId, expected: a.expectedRelevant ? '1' : '0',
         context: { title: a.title, summary_raw: a.summary_raw, source: a.source, note: a.note },
@@ -88,7 +89,7 @@ export function buildJobs(baseline, fixtures, { tasks = TASKS, limit = {} } = {}
     }
   }
   if (want('classify')) {
-    for (const a of cap('classify', articles)) {
+    for (const a of articlesFor('classify')) {
       jobs.push({
         task: 'classify', itemId: a.itemId, expected: a.expectedRelevant,
         baselineSteepled: a.saved?.steepled ?? null,
@@ -276,7 +277,9 @@ export function summarize(results) {
     const steepledJ = task === 'classify'
       ? answered.filter((r) => r.check.schemaOk && r.baselineSteepled && r.check.value.relevant).map((r) => jaccard(r.check.value.steepled, r.baselineSteepled))
       : [];
-    const prose = answered.filter((r) => r.check.schemaOk).map((r) =>
+    // Classify replies that reject an article carry no summary; counting them
+    // as zero-phrase prose would flatter models that reject more.
+    const prose = answered.filter((r) => r.check.schemaOk && !(task === 'classify' && r.check.value.relevant !== true)).map((r) =>
       task === 'naming' ? `${r.check.value.description ?? ''} ${r.check.value.rationale ?? ''}`
       : task === 'classify' ? r.check.value.summary ?? ''
       : task === 'rationale' ? r.check.value.text : '');
