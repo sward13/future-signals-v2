@@ -3,6 +3,7 @@ import OpenAI from 'openai';
 import Parser from 'rss-parser';
 import { cronSecretOk } from '../server-lib/cron-auth.js';
 import { chatParams } from '../server-lib/ai-models.js';
+import { RELEVANCE_SYSTEM_PROMPT, scannerUserMessage } from '../server-lib/ai-prompts.js';
 
 export const config = {
   maxDuration: 60,
@@ -53,12 +54,6 @@ function isCommercialUrl(url) {
 // ── Change 1: LLM relevance gate ──────────────────────────────────────────────
 // Returns true (insert) on "1" or on any failure — fail open so a flaky API
 // call never blocks ingestion. Returns false only on a confident "0".
-const RELEVANCE_SYSTEM_PROMPT =
-  'You are a filter for a strategic foresight platform. Return 1 if this item is relevant ' +
-  'to strategic foresight — evidence of structural change in society, technology, economics, ' +
-  'policy, environment, or culture that a professional analyst would track. Return 0 if it is ' +
-  'commercial content (deals, discounts, promo codes, product roundups, gift guides, sponsored ' +
-  'content, advertisements, or product reviews). Return only 1 or 0. No other output.';
 
 async function checkRelevance(title, summaryRaw, sourceName) {
   try {
@@ -67,7 +62,7 @@ async function checkRelevance(title, summaryRaw, sourceName) {
       max_completion_tokens: 1,
       messages: [
         { role: 'system', content: RELEVANCE_SYSTEM_PROMPT },
-        { role: 'user',   content: `${title}\n\n${summaryRaw || ''}`.trim() },
+        { role: 'user',   content: scannerUserMessage(title, summaryRaw) },
       ],
     });
     const answer = resp.choices[0]?.message?.content?.trim();

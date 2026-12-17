@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import OpenAI from 'openai';
 import { cronSecretOk, bearerToken } from '../server-lib/cron-auth.js';
 import { chatModel, chatParams } from '../server-lib/ai-models.js';
+import { CLASSIFY_SYSTEM_PROMPT, scannerUserMessage } from '../server-lib/ai-prompts.js';
 
 export const config = {
   maxDuration: 60,
@@ -14,24 +15,9 @@ const supabase = createClient(
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
-const STEEPLED = [
-  'Social', 'Technological', 'Economic', 'Environmental',
-  'Political', 'Legal', 'Ethical', 'Demographic'
-];
-
 const BATCH_SIZE = 50;            // reduced from 100 — conservative limit given longer relevance prompt
 const CLASSIFY_CONCURRENCY = 25;
 
-const SYSTEM_PROMPT = `You are a strategic foresight analyst. Given a news item, first determine whether it is relevant to strategic foresight — evidence of structural change in society, technology, economics, policy, environment, or culture that a professional analyst would track.
-
-If it is NOT relevant (commercial content, deals, product promotions, sponsored content, lifestyle content with no structural implications): return exactly: {"relevant": false}
-
-If it IS relevant, return JSON with three fields:
-- "relevant": true
-- "steepled": array of 1-3 categories from [${STEEPLED.join(', ')}]
-- "summary": 2-3 sentence summary focusing on future implications
-
-Return only valid JSON, no markdown.`;
 
 async function sendQuotaAlert(batchFailCount) {
   const adminEmail = process.env.ADMIN_EMAIL;
@@ -96,8 +82,8 @@ export default async function handler(req, res) {
               ...chatParams('fast'),
               max_completion_tokens: 300,
               messages: [
-                { role: 'system', content: SYSTEM_PROMPT },
-                { role: 'user', content: `${candidate.title}\n\n${candidate.summary_raw || ''}`.trim() },
+                { role: 'system', content: CLASSIFY_SYSTEM_PROMPT },
+                { role: 'user', content: scannerUserMessage(candidate.title, candidate.summary_raw) },
               ],
             })
           )

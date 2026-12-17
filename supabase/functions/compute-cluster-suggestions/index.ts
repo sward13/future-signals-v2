@@ -17,6 +17,10 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 // Pure dedupe decision logic — shared with node:test (see server-lib/clusterSuggestionDedup.test.js).
 import { planNewClusterDedup } from "../../../server-lib/clusterSuggestionDedup.js";
 import { chatParams } from "../../../server-lib/ai-models.js";
+import {
+  buildClusterNamingPrompt,
+  buildAssignmentRationalePrompt,
+} from "../../../server-lib/ai-prompts.js";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -139,29 +143,8 @@ type ProjectContext = {
 // Ported from the legacy generate-cluster-suggestions function, which built this
 // context block but was never wired into the naming/rationale prompts here.
 
-function formatScopeLines(project: ProjectContext): string {
-  const lines: string[] = [];
-  if (project.scope_in?.length) lines.push(`In scope: ${project.scope_in.join(", ")}`);
-  if (project.scope_out?.length) lines.push(`Out of scope (exclude): ${project.scope_out.join(", ")}`);
-  return lines.length ? "\n" + lines.join("\n") : "";
-}
-
-// Combines every selected predefined domain with the freeform custom domain
-// (if set) — a project can have more than one predefined domain since
-// 20260817120000_project_domains_multiselect.sql, and omitting all but the
-// first (as reading the legacy `domain` column alone would) silently drops
-// context the naming/rationale prompts below should have. Matches the
-// pattern already used by api/seed-onboarding.js and
-// send-weekly-digest/index.ts for the same multi-domain model.
-function formatProjectContext(project: ProjectContext): string {
-  const domainList = [...project.domains, ...(project.custom_domain ? [project.custom_domain] : [])];
-  const lines: string[] = [
-    `This is for a foresight project investigating: "${project.question ?? "Not specified"}"`,
-  ];
-  if (project.focus) lines.push(`Focus: ${project.focus}`);
-  if (domainList.length) lines.push(`Domain: ${domainList.join(", ")}`);
-  return lines.join("\n") + formatScopeLines(project);
-}
+// formatScopeLines / formatProjectContext moved to server-lib/ai-prompts.js
+// (shared with the model evaluation runner, scripts/ai-eval.js).
 
 // ─── Main handler ─────────────────────────────────────────────────────────────
 
@@ -795,72 +778,7 @@ async function nameCluster(
   existingClusterNames: string[],
   project: ProjectContext,
 ): Promise<NamingResult> {
-  const inputList = inputs
-    .map((i) => `- ${i.name}${i.description ? `: ${i.description}` : ""}`)
-    .join("\n");
-
-  const existingNames = existingClusterNames.length > 0
-    ? existingClusterNames.join("\n")
-    : "(none)";
-
-  const prompt =
-`You are helping a strategic foresight practitioner identify patterns in a group of signals.
-The following inputs have been grouped together by semantic similarity.
-
-## Project context
-
-${formatProjectContext(project)}
-
-Every cluster you propose must be interpreted against this project's actual question and scope — not just the topic area implied by its domain. A group of inputs can share a domain (e.g. they're all "AI" news) without having any real bearing on what this project is investigating.
-
-## Grouped inputs
-
-${inputList}
-
-Existing clusters in this project — your suggested name must be clearly and meaningfully distinct from all of these:
-${existingNames}
-
-If the inputs you've been given are better described as belonging to one of the existing clusters above rather than forming a genuinely new pattern, respond with:
-{ "action": "assign_to_existing", "cluster_name": "<name of the existing cluster>" }
-
-Otherwise, suggest a new cluster:
-{ "action": "create_new", "name": "...", "description": "...", "subtype": "trend" | "driver" | "tension", "rationale": "...", "relevance": "core" | "low" }
-
-Return JSON only with no preamble.
-
-Rules for "create_new":
-- subtype 'trend' = an emerging pattern or direction of change
-- subtype 'driver' = a structural force shaping the future
-- subtype 'tension' = competing dynamics creating uncertainty or friction
-
-Relevance check — decide this before naming:
-- Set "relevance": "core" only if the group connects to the project's key question or its "In scope" items in a substantive way — not merely by sharing the project's broad domain.
-- Set "relevance": "low" if the group's only real connection to the project is generic domain overlap (e.g. it's relevant only because the project's domain is "Technology & AI" and these inputs happen to also be about AI, with no material tie to the actual question or "In scope" items).
-- Treat anything matching an "Out of scope" line as a strong signal to set "relevance": "low", even if it otherwise resembles a coherent pattern.
-- A "low" relevance cluster still gets a name and description (still describe the real pattern in the inputs) — it is deprioritized in the UI, not discarded. Do not force a group into "core" just to make it sound more important than it is.
-
-For "rationale" (1–3 sentences):
-- If relevance is "core": explain what these inputs have in common thematically, describe what pattern or dynamic they point to together, and explain why they form a meaningful cluster rather than a coincidental grouping.
-- If relevance is "low": state plainly, in one sentence, why this pattern doesn't materially bear on the project's actual question or scope (e.g. "This is a general AI-industry pattern that doesn't touch data-center infrastructure, demand, or the other scope_in items this project tracks.").
-- Write in the voice of a strategic foresight analyst. Reference the content of the inputs, not statistical similarity. Do not mention embeddings, cosine similarity, or any mathematical concepts.
-
-Naming rules — this is the most important part:
-- Names must describe what the force is DOING, not just what it IS
-- Use the format "[Subject] is/are [verb phrase]" or "[Subject] [verb]s [object]"
-- Avoid flat category labels, noun phrases, and abstract titles
-
-Good examples (use this style):
-- "Regulatory pressure is constraining AI deployment timelines"
-- "Consumer demand is accelerating EV infrastructure buildout"
-- "Tactile interfaces are converging toward standardised interaction norms"
-- "Institutional trust is eroding faster than alternatives emerge"
-- "Remote work norms are fragmenting urban commercial real estate demand"
-
-Bad examples (never use this style):
-- "AI Regulation" (noun label — says nothing about what is happening)
-- "EV Market Trends" (vague category with no direction or force)
-- "Fluid dynamics of tactile interaction" (abstract and passive)
-- "Digital Transformation" (cliché with no specificity)`;
+  const prompt = buildClusterNamingPrompt(inputs, existingClusterNames, project);
 
   const res = await fetch(OPENAI_API_URL, {
     method:  "POST",
@@ -913,25 +831,7 @@ async function generateAssignmentRationale(
   clusterDescription: string | null,
   project: ProjectContext,
 ): Promise<string | null> {
-  const clusterLine = clusterDescription
-    ? `Cluster: ${clusterName} — ${clusterDescription}`
-    : `Cluster: ${clusterName}`;
-
-  const prompt =
-`You are a strategic foresight analyst. In one sentence, explain why the following input belongs in the given cluster.
-
-## Project context
-
-${formatProjectContext(project)}
-
-Frame the rationale against what this project is actually investigating, not just the surface-level topic the input and cluster happen to share.
-
-Reference the content and theme of both — what they share, what dynamic connects them. Do not mention embeddings, similarity scores, or any mathematical concepts. Write as if explaining a judgment call to a colleague.
-
-Input: ${input.name}${input.description ? ` — ${input.description}` : ""}
-${clusterLine}
-
-Respond with a single sentence of no more than 20 words. No preamble.`;
+  const prompt = buildAssignmentRationalePrompt(input, clusterName, clusterDescription, project);
 
   try {
     const res = await fetch(OPENAI_API_URL, {
