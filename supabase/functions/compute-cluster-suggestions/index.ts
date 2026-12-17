@@ -870,7 +870,7 @@ Bad examples (never use this style):
     },
     body: JSON.stringify({
       model:      OPENAI_MODEL,
-      max_tokens: 512,
+      max_completion_tokens: 512,
       messages:   [{ role: "user", content: prompt }],
     }),
   });
@@ -942,7 +942,7 @@ Respond with a single sentence of no more than 20 words. No preamble.`;
       },
       body: JSON.stringify({
         model:      OPENAI_MODEL,
-        max_tokens: 128,
+        max_completion_tokens: 128,
         messages:   [{ role: "user", content: prompt }],
       }),
     });

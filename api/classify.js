@@ -94,7 +94,7 @@ export default async function handler(req, res) {
           chunk.map((candidate) =>
             openai.chat.completions.create({
               model: chatModel('fast'),
-              max_tokens: 300,
+              max_completion_tokens: 300,
               messages: [
                 { role: 'system', content: SYSTEM_PROMPT },
                 { role: 'user', content: `${candidate.title}\n\n${candidate.summary_raw || ''}`.trim() },

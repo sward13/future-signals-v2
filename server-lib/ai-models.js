@@ -16,6 +16,22 @@
  * Env vars (both optional): OPENAI_MODEL_FAST, OPENAI_MODEL_SYNTHESIS.
  * Defaults keep current behaviour.
  *
+ * A swap has to be set in TWO places per environment (staging and prod):
+ *   - Vercel env vars        → api/scan.js, api/classify.js
+ *   - Supabase Edge secrets  → find-related-inputs, compute-cluster-suggestions
+ * Setting only one leaves the other half on the default model. Edge Functions
+ * bundle this module at deploy time, so changing THIS FILE needs a function
+ * redeploy; changing only a secret does not.
+ *
+ * Callers send `max_completion_tokens`, not `max_tokens`: newer OpenAI models
+ * reject `max_tokens`, and every model still accepts `max_completion_tokens`.
+ * Reasoning models spend part of that budget on hidden reasoning, so a tiny
+ * budget (api/scan.js uses 1) can come back empty — check budgets when
+ * testing a replacement model.
+ *
+ * Not covered: supabase/functions/generate-cluster-suggestions, which is
+ * legacy dead code (no caller in the app) and still hardcodes gpt-4o-mini.
+ *
  * Embeddings are deliberately NOT covered here: changing the embedding model
  * invalidates every stored vector, so it is a migration, not a config flip.
  */
@@ -42,7 +58,7 @@ function readEnv(name) {
  * @returns {string} the model id to send to the OpenAI API
  */
 export function chatModel(role, getEnv = readEnv) {
-  if (!(role in DEFAULT_MODELS)) throw new Error(`chatModel: unknown role "${role}"`);
+  if (!Object.hasOwn(DEFAULT_MODELS, role)) throw new Error(`chatModel: unknown role "${role}"`);
   const override = getEnv(ENV_VARS[role])?.trim();
   return override || DEFAULT_MODELS[role];
 }

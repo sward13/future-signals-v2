@@ -235,7 +235,7 @@ async function callOpenAI(prompt: string): Promise<unknown> {
     },
     body: JSON.stringify({
       model:      OPENAI_MODEL,
-      max_tokens: 2048,
+      max_completion_tokens: 2048,
       messages:   [{ role: "user", content: prompt }],
     }),
   });

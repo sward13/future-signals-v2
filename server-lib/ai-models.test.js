@@ -40,3 +40,9 @@ test('default reader uses process.env under Node', () => {
     else process.env.OPENAI_MODEL_FAST = prev;
   }
 });
+
+test('inherited Object.prototype names are not accepted as roles', () => {
+  for (const role of ['toString', 'constructor', 'hasOwnProperty', '__proto__']) {
+    assert.throws(() => chatModel(role, env({})), /unknown role/, role);
+  }
+});
