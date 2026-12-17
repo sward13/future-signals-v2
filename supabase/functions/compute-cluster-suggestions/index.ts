@@ -18,6 +18,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { planNewClusterDedup } from "../../../server-lib/clusterSuggestionDedup.js";
 import { chatParams } from "../../../server-lib/ai-models.js";
 import {
+  MAX_COMPLETION_TOKENS,
   buildClusterNamingPrompt,
   buildAssignmentRationalePrompt,
 } from "../../../server-lib/ai-prompts.js";
@@ -792,7 +793,7 @@ async function nameCluster(
     },
     body: JSON.stringify({
       ...chatParams("synthesis"),
-      max_completion_tokens: 512,
+      max_completion_tokens: MAX_COMPLETION_TOKENS.clusterNaming,
       messages:   [{ role: "user", content: prompt }],
     }),
   });
@@ -846,7 +847,7 @@ async function generateAssignmentRationale(
       },
       body: JSON.stringify({
         ...chatParams("synthesis"),
-        max_completion_tokens: 128,
+        max_completion_tokens: MAX_COMPLETION_TOKENS.assignmentRationale,
         messages:   [{ role: "user", content: prompt }],
       }),
     });

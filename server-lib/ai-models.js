@@ -34,7 +34,7 @@
  * Callers send `max_completion_tokens`, not `max_tokens`: newer OpenAI models
  * reject `max_tokens`, and every model still accepts `max_completion_tokens`.
  * Reasoning models spend part of that budget on hidden reasoning, so a tiny
- * budget (api/scan.js uses 1) can come back empty — check budgets when
+ * budget (scan relevance: MAX_COMPLETION_TOKENS in ai-prompts.js) can come back empty — check budgets when
  * testing a replacement model.
 
  *

@@ -3,7 +3,7 @@ import OpenAI from 'openai';
 import Parser from 'rss-parser';
 import { cronSecretOk } from '../server-lib/cron-auth.js';
 import { chatParams } from '../server-lib/ai-models.js';
-import { RELEVANCE_SYSTEM_PROMPT, scannerUserMessage } from '../server-lib/ai-prompts.js';
+import { MAX_COMPLETION_TOKENS, RELEVANCE_SYSTEM_PROMPT, scannerUserMessage } from '../server-lib/ai-prompts.js';
 
 export const config = {
   maxDuration: 60,
@@ -59,7 +59,7 @@ async function checkRelevance(title, summaryRaw, sourceName, fastParams, results
   try {
     const resp = await openai.chat.completions.create({
       ...fastParams,
-      max_completion_tokens: 1,
+      max_completion_tokens: MAX_COMPLETION_TOKENS.relevance,
       messages: [
         { role: 'system', content: RELEVANCE_SYSTEM_PROMPT },
         { role: 'user',   content: scannerUserMessage(title, summaryRaw) },
@@ -74,7 +74,7 @@ async function checkRelevance(title, summaryRaw, sourceName, fastParams, results
     if (answer !== '1') {
       // Still fails open, but counted and logged: an empty reply or
       // finish_reason "length" usually means a reasoning model spent the
-      // 1-token budget on hidden reasoning (set OPENAI_REASONING_FAST), and
+      // small output budget on hidden reasoning (set OPENAI_REASONING_FAST), and
       // left silent it would let every article through unfiltered.
       results.relevance_unreadable = (results.relevance_unreadable || 0) + 1;
       console.error(`[scan] relevance reply unreadable for "${title}" (finish_reason=${choice?.finish_reason ?? 'none'}, content=${JSON.stringify(answer ?? null)})`);

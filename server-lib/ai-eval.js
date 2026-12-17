@@ -6,6 +6,7 @@
  * aggregates the results per task × model. No I/O.
  */
 import {
+  MAX_COMPLETION_TOKENS,
   STEEPLED,
   RELEVANCE_SYSTEM_PROMPT,
   CLASSIFY_SYSTEM_PROMPT,
@@ -16,8 +17,13 @@ import {
 
 export const TASKS = Object.freeze(['relevance', 'classify', 'naming', 'rationale']);
 
-/** Output budgets — identical to production call sites. */
-export const TASK_BUDGETS = Object.freeze({ relevance: 1, classify: 300, naming: 512, rationale: 128 });
+/** Output budgets — read from the same constant the production call sites use. */
+export const TASK_BUDGETS = Object.freeze({
+  relevance: MAX_COMPLETION_TOKENS.relevance,
+  classify: MAX_COMPLETION_TOKENS.classify,
+  naming: MAX_COMPLETION_TOKENS.clusterNaming,
+  rationale: MAX_COMPLETION_TOKENS.assignmentRationale,
+});
 
 // Stock phrasing seen across the gpt-4o-mini baseline (68 cluster summaries).
 export const STOCK_PHRASES = Object.freeze([

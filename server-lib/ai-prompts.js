@@ -12,6 +12,24 @@
  * can run old and new side by side before the call site switches.
  */
 
+/**
+ * Output budget (max_completion_tokens) per prompt — the single source for the
+ * call sites AND the evaluation runner, so they can't drift.
+ *
+ * relevance was 1 (enough for gpt-4o-mini's one-character answer). gpt-6-luna
+ * and gpt-6.1-terra reject a 1-token budget outright (HTTP 400 "max_tokens or
+ * model output limit was reached" — found by the 2026-12-17 eval trial run),
+ * which scan.js would fail open on, disabling the filter. 16 leaves room for
+ * the answer plus end-of-message tokens; the answer is still read as an exact
+ * "0"/"1" after trimming.
+ */
+export const MAX_COMPLETION_TOKENS = Object.freeze({
+  relevance: 16,
+  classify: 300,
+  clusterNaming: 512,
+  assignmentRationale: 128,
+});
+
 export const STEEPLED = [
   'Social', 'Technological', 'Economic', 'Environmental',
   'Political', 'Legal', 'Ethical', 'Demographic'

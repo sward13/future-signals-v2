@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import OpenAI from 'openai';
 import { cronSecretOk, bearerToken } from '../server-lib/cron-auth.js';
 import { chatModel, chatParams } from '../server-lib/ai-models.js';
-import { CLASSIFY_SYSTEM_PROMPT, scannerUserMessage } from '../server-lib/ai-prompts.js';
+import { CLASSIFY_SYSTEM_PROMPT, MAX_COMPLETION_TOKENS, scannerUserMessage } from '../server-lib/ai-prompts.js';
 
 export const config = {
   maxDuration: 60,
@@ -84,7 +84,7 @@ export default async function handler(req, res) {
           chunk.map((candidate) =>
             openai.chat.completions.create({
               ...fastParams,
-              max_completion_tokens: 300,
+              max_completion_tokens: MAX_COMPLETION_TOKENS.classify,
               messages: [
                 { role: 'system', content: CLASSIFY_SYSTEM_PROMPT },
                 { role: 'user', content: scannerUserMessage(candidate.title, candidate.summary_raw) },

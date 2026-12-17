@@ -18,9 +18,9 @@ test('parseVariant reads label=model[:effort] and rejects bad input', () => {
 test('requestBody mirrors production: budget per task, reasoning_effort only when set', () => {
   const job = { task: 'relevance', messages: [{ role: 'user', content: 'x' }] };
   assert.deepEqual(requestBody({ model: 'gpt-4o-mini', effort: null }, job),
-    { model: 'gpt-4o-mini', max_completion_tokens: 1, messages: job.messages });
+    { model: 'gpt-4o-mini', max_completion_tokens: 16, messages: job.messages });
   assert.equal(requestBody({ model: 'gpt-6-luna', effort: 'none' }, job).reasoning_effort, 'none');
-  assert.deepEqual(TASK_BUDGETS, { relevance: 1, classify: 300, naming: 512, rationale: 128 });
+  assert.deepEqual(TASK_BUDGETS, { relevance: 16, classify: 300, naming: 512, rationale: 128 });
 });
 
 test('checkRelevance demands an exact 1 or 0 and flags empty replies', () => {
