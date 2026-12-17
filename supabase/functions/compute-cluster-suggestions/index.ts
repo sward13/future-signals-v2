@@ -35,7 +35,6 @@ const SENSITIVITY_THRESHOLDS: Record<string, number> = {
 };
 
 const OPENAI_API_URL = "https://api.openai.com/v1/chat/completions";
-const OPENAI_CHAT_PARAMS = chatParams("synthesis");
 const OPENAI_EMBED_URL   = "https://api.openai.com/v1/embeddings";
 const OPENAI_EMBED_MODEL = "text-embedding-3-small";
 
@@ -178,6 +177,11 @@ serve(async (req: Request) => {
   try {
     const callerWorkspaceId = await getCallerWorkspaceId(req, supabase);
     if (!callerWorkspaceId) return respond({ error: "Unauthorised" }, 401);
+
+    // Validate the model config per request (not at module load): a bad
+    // OPENAI_MODEL_* / OPENAI_REASONING_* secret then returns a normal error
+    // response with CORS headers instead of failing the function at boot.
+    chatParams("synthesis");
 
     const body = await req.json();
     const {
@@ -869,7 +873,7 @@ Bad examples (never use this style):
       "Authorization": `Bearer ${Deno.env.get("OPENAI_API_KEY")}`,
     },
     body: JSON.stringify({
-      ...OPENAI_CHAT_PARAMS,
+      ...chatParams("synthesis"),
       max_completion_tokens: 512,
       messages:   [{ role: "user", content: prompt }],
     }),
@@ -941,7 +945,7 @@ Respond with a single sentence of no more than 20 words. No preamble.`;
         "Authorization": `Bearer ${Deno.env.get("OPENAI_API_KEY")}`,
       },
       body: JSON.stringify({
-        ...OPENAI_CHAT_PARAMS,
+        ...chatParams("synthesis"),
         max_completion_tokens: 128,
         messages:   [{ role: "user", content: prompt }],
       }),
