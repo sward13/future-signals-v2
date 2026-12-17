@@ -36,9 +36,7 @@
  * Reasoning models spend part of that budget on hidden reasoning, so a tiny
  * budget (api/scan.js uses 1) can come back empty — check budgets when
  * testing a replacement model.
- *
- * Not covered: supabase/functions/generate-cluster-suggestions, which is
- * legacy dead code (no caller in the app) and still hardcodes gpt-4o-mini.
+
  *
  * Embeddings are deliberately NOT covered here: changing the embedding model
  * invalidates every stored vector, so it is a migration, not a config flip.
