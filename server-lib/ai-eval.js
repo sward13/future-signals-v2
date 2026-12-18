@@ -180,7 +180,9 @@ export function checkClassify(content) {
   const problems = [];
   if (typeof v?.relevant !== 'boolean') problems.push('relevant not boolean');
   if (v?.relevant === true) {
-    if (!Array.isArray(v.steepled) || v.steepled.length < 1 || v.steepled.length > 3) problems.push('steepled not 1-3 items');
+    // More than 3 tags is fine (product decision 2026-12-18), even though the
+    // prompt asks for 1-3; at least one known category is still required.
+    if (!Array.isArray(v.steepled) || v.steepled.length < 1) problems.push('steepled empty');
     else if (v.steepled.some((s) => !STEEPLED.includes(s))) problems.push('unknown steepled value');
     if (typeof v.summary !== 'string' || !v.summary.trim()) problems.push('summary missing');
   }

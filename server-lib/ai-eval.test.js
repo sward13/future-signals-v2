@@ -43,7 +43,8 @@ test('checkClassify parses like production (no fence stripping) and validates th
   assert.equal(checkClassify('{"relevant": false}').schemaOk, true);
   assert.equal(checkClassify('```json\n{"relevant":false}\n```').parsed, false);
   assert.deepEqual(checkClassify('{"relevant":true,"steepled":["Vibes"],"summary":"S"}').problems, ['unknown steepled value']);
-  assert.deepEqual(checkClassify('{"relevant":true,"steepled":[],"summary":""}').problems, ['steepled not 1-3 items', 'summary missing']);
+  assert.deepEqual(checkClassify('{"relevant":true,"steepled":[],"summary":""}').problems, ['steepled empty', 'summary missing']);
+  assert.equal(checkClassify('{"relevant":true,"steepled":["Social","Legal","Political","Economic"],"summary":"S"}').schemaOk, true, '4+ tags allowed');
 });
 
 test('checkNaming strips fences like production and validates both actions', () => {
