@@ -12,7 +12,7 @@ test('defaults keep current behaviour (gpt-4o-mini) when no override is set', ()
 });
 
 test('each role reads its own env var', () => {
-  const get = env({ OPENAI_MODEL_FAST: 'model-a', OPENAI_MODEL_SYNTHESIS: 'model-b' });
+  const get = env({ OPENAI_MODEL_FAST: 'model-a', OPENAI_MODEL_SYNTHESIS: 'model-b', OPENAI_REASONING_FAST: 'none', OPENAI_REASONING_SYNTHESIS: 'none' });
   assert.equal(chatModel('fast', get), 'model-a');
   assert.equal(chatModel('synthesis', get), 'model-b');
 });
@@ -61,9 +61,22 @@ test('chatParams includes the configured reasoning effort per role', () => {
   assert.deepEqual(chatParams('synthesis', get), { model: 'gpt-6.2-sol', reasoning_effort: 'medium' });
 });
 
-test('reasoning effort is trimmed and case-insensitive; blank means unset', () => {
+test('reasoning effort is trimmed and case-insensitive; blank means unset on the default model', () => {
   assert.equal(reasoningEffort('fast', env({ OPENAI_REASONING_FAST: ' None ' })), 'none');
   assert.equal(reasoningEffort('fast', env({ OPENAI_REASONING_FAST: '  ' })), null);
+});
+
+test('overriding the model without a reasoning effort throws (would empty small budgets)', () => {
+  assert.throws(() => chatParams('fast', env({ OPENAI_MODEL_FAST: 'gpt-6-luna' })), /OPENAI_MODEL_FAST="gpt-6-luna" needs OPENAI_REASONING_FAST/);
+  // Explicitly naming the default model is still fine without an effort.
+  assert.deepEqual(chatParams('fast', env({ OPENAI_MODEL_FAST: 'gpt-4o-mini' })), { model: 'gpt-4o-mini' });
+});
+
+test('"omit" deliberately sends no reasoning_effort for an overridden model', () => {
+  assert.deepEqual(
+    chatParams('synthesis', env({ OPENAI_MODEL_SYNTHESIS: 'some-non-reasoning-model', OPENAI_REASONING_SYNTHESIS: 'omit' })),
+    { model: 'some-non-reasoning-model' },
+  );
 });
 
 test('an unrecognised reasoning effort throws instead of silently using the model default', () => {

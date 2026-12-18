@@ -8,6 +8,7 @@
 import {
   MAX_COMPLETION_TOKENS,
   STEEPLED,
+  parseRelevanceAnswer,
   RELEVANCE_SYSTEM_PROMPT,
   CLASSIFY_SYSTEM_PROMPT,
   scannerUserMessage,
@@ -147,12 +148,20 @@ export function buildJobs(baseline, fixtures, { tasks = TASKS, limit = {} } = {}
 
 // ─── Reply checks — mirror how production reads each reply ───────────────────
 
-/** api/scan.js treats anything but "0" as relevant, so format matters. */
+/**
+ * Read with production's parser (parseRelevanceAnswer). `value` is what
+ * api/scan.js would DO: '0' rejects, anything else — including an unreadable
+ * reply — lets the article through (fail open). `parsed`/`schemaOk` say
+ * whether the reply was readable; `exact` whether it was a bare 0/1.
+ */
 export function checkRelevance(content) {
   const text = (content ?? '').trim();
-  if (!text) return { parsed: false, schemaOk: false, empty: true, value: null };
-  const exact = text === '0' || text === '1';
-  return { parsed: exact, schemaOk: exact, empty: false, value: exact ? text : null, raw: exact ? undefined : text.slice(0, 80) };
+  const answer = parseRelevanceAnswer(text);
+  return {
+    parsed: answer !== null, schemaOk: answer !== null, empty: !text, exact: text === '0' || text === '1',
+    value: answer === '0' ? '0' : '1',
+    ...(answer === null && text ? { raw: text.slice(0, 80) } : {}),
+  };
 }
 
 /** api/classify.js JSON.parses the reply directly (no fence stripping). */
@@ -243,7 +252,8 @@ function decisionKey(task, check) {
   if (task === 'relevance') return check.value;
   if (task === 'classify') return `${check.value.relevant}|${[...check.value.steepled].sort().join(',')}`;
   if (task === 'naming') return `${check.value.action}|${check.value.subtype ?? check.value.cluster_name}`;
-  return 'ok';
+  return null; // rationale: free text — no meaningful "same decision"
+
 }
 
 /**
@@ -269,12 +279,14 @@ export function summarize(results) {
     }
     let consistent = 0, multi = 0;
     for (const reps of byItem.values()) {
-      if (reps.length < 2) continue;
+      if (reps.length < 2 || task === 'rationale') continue;
       multi++;
       const keys = reps.map((r) => (r.ok ? decisionKey(task, r.check) : null));
       if (keys[0] !== null && keys.every((x) => x === keys[0])) consistent++;
     }
-    const withExpected = answered.filter((r) => r.expected !== undefined && r.check.schemaOk);
+    // Relevance is scored on what production would do (unreadable → let
+    // through), so formatting failures count as misses, not exclusions.
+    const withExpected = answered.filter((r) => r.expected !== undefined && (task === 'relevance' || r.check.schemaOk));
     const agree = withExpected.filter((r) => {
       if (task === 'relevance') return r.check.value === r.expected;
       if (task === 'classify') return r.check.value.relevant === r.expected;

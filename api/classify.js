@@ -100,6 +100,7 @@ export default async function handler(req, res) {
       const rejectedIds   = [];
       const failedIds     = [];   // API errors → mark expired
       const quotaFailIds  = [];   // 429 quota errors → leave pending for retry
+      const unreadableIds = [];   // empty/truncated replies → leave pending for retry
 
       candidates.forEach((candidate, i) => {
         const result = classifyResults[i];
@@ -115,12 +116,14 @@ export default async function handler(req, res) {
         }
         // An empty or truncated reply is a model failure, not "relevant with no
         // tags": a reasoning model can spend the whole budget on hidden
-        // reasoning. Treat it like an API error rather than failing open.
+        // reasoning. Don't fail open and don't expire it.
         const choice  = result.value.choices[0];
         const content = choice?.message?.content?.trim() || '';
         if (!content || choice?.finish_reason === 'length') {
-          results.errors.push(`Classify ${candidate.id}: unreadable reply (finish_reason=${choice?.finish_reason ?? 'none'}, ${content.length} chars)`);
-          failedIds.push(candidate.id);
+          // Left pending (not expired) so a fixed config or a transient
+          // truncation retries next run instead of losing the article.
+          results.errors.push(`Classify ${candidate.id}: unreadable reply (finish_reason=${choice?.finish_reason ?? 'none'}, ${content.length} chars) — left pending`);
+          unreadableIds.push(candidate.id);
           return;
         }
         let steepled  = [];
@@ -140,6 +143,11 @@ export default async function handler(req, res) {
         }
         classified.push({ ...candidate, steepled, summaryAi, classifyUsage: result.value.usage });
       });
+
+      if (unreadableIds.length > 0) {
+        results.candidates_unreadable = unreadableIds.length;
+        console.error(`[classify] ${unreadableIds.length} unreadable replies left pending (check OPENAI_MODEL_FAST / OPENAI_REASONING_FAST)`);
+      }
 
       // Mark API-failed candidates as expired so they don't block the queue.
       // Quota-failed (429) candidates are left as pending so they retry after top-up.

@@ -55,6 +55,18 @@ If it IS relevant, return JSON with three fields:
 
 Return only valid JSON, no markdown.`;
 
+/**
+ * Reads a relevance reply the way api/scan.js acts on it. With a 16-token
+ * budget a model can add punctuation or a few words ("0.", "**0**",
+ * "0 - commercial"), so take the first 0/1 digit standing on its own at the
+ * start, ignoring leading non-word characters. Returns '0', '1', or null
+ * (unreadable — scan fails open on null, but counts it).
+ */
+export function parseRelevanceAnswer(content) {
+  const m = /^\W*([01])(?![0-9])/.exec(String(content ?? '').trim());
+  return m ? m[1] : null;
+}
+
 /** User message for both scanner calls. */
 export function scannerUserMessage(title, summaryRaw) {
   return `${title}\n\n${summaryRaw || ''}`.trim();

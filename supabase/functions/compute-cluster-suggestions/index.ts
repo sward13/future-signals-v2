@@ -804,7 +804,14 @@ async function nameCluster(
   }
 
   const data   = await res.json();
-  const raw    = (data.choices[0].message.content as string).trim();
+  const choice = data.choices?.[0];
+  const raw    = String(choice?.message?.content ?? "").trim();
+  if (!raw || choice?.finish_reason === "length") {
+    // Fails just this group (caught per group by the caller) with a clear
+    // reason, instead of a TypeError/JSON error. Usually a reasoning model
+    // spending the budget on hidden reasoning — check OPENAI_REASONING_SYNTHESIS.
+    throw new Error(`unreadable model reply (finish_reason=${choice?.finish_reason ?? "none"}, ${raw.length} chars)`);
+  }
   const json   = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   const parsed = JSON.parse(json);
 
@@ -855,7 +862,7 @@ async function generateAssignmentRationale(
     if (!res.ok) return null;
 
     const data = await res.json();
-    const sentence = (data.choices[0].message.content as string).trim();
+    const sentence = String(data.choices?.[0]?.message?.content ?? "").trim();
     return sentence || null;
   } catch {
     return null;

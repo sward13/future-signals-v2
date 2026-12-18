@@ -50,3 +50,10 @@ test('classify prompt lists all eight STEEPLED categories', () => {
   assert.equal(P.STEEPLED.length, 8);
   for (const c of P.STEEPLED) assert.ok(P.CLASSIFY_SYSTEM_PROMPT.includes(c), c);
 });
+
+test('parseRelevanceAnswer takes a leading standalone 0/1 and rejects anything else', () => {
+  for (const [input, want] of [['0', '0'], ['1', '1'], [' 1\n', '1'], ['0.', '0'], ['**0**', '0'], ['"1"', '1'], ['0 - commercial', '0'],
+    ['10', null], ['01', null], ['Yes', null], ['', null], [null, null], ['The answer is 0', null]]) {
+    assert.equal(P.parseRelevanceAnswer(input), want, JSON.stringify(input));
+  }
+});

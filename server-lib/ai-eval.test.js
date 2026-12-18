@@ -23,11 +23,17 @@ test('requestBody mirrors production: budget per task, reasoning_effort only whe
   assert.deepEqual(TASK_BUDGETS, { relevance: 16, classify: 300, naming: 512, rationale: 128 });
 });
 
-test('checkRelevance demands an exact 1 or 0 and flags empty replies', () => {
+test('checkRelevance reads replies like production and reports what scan would do', () => {
   assert.equal(checkRelevance('1').value, '1');
-  assert.equal(checkRelevance(' 0\n').schemaOk, true);
+  assert.deepEqual([checkRelevance(' 0\n').value, checkRelevance(' 0\n').exact], ['0', true]);
+  for (const r of ['0.', '**0**', '0 - commercial', '"0"']) {
+    assert.equal(checkRelevance(r).value, '0', r);
+    assert.equal(checkRelevance(r).exact, false, r);
+  }
+  assert.equal(checkRelevance('10').schemaOk, false);
   assert.equal(checkRelevance('').empty, true);
-  assert.equal(checkRelevance('Yes').schemaOk, false);
+  // Unreadable → scan fails open, so the decision is "let through".
+  assert.deepEqual([checkRelevance('Yes').schemaOk, checkRelevance('Yes').value], [false, '1']);
 });
 
 test('checkClassify parses like production (no fence stripping) and validates the schema', () => {
@@ -97,6 +103,7 @@ test('summarize: validity, empties, HTTP errors, repeat consistency, agreement',
     r({ itemId: 'y', repeat: 2, ok: false, error: 'HTTP 400', latencyMs: null, usage: null, check: { parsed: false, schemaOk: false, empty: false, value: null } }),
     r({ itemId: 'z', repeat: 1, usage: { completion_tokens: 1, completion_tokens_details: { reasoning_tokens: 7 } } }),
   ]);
+  // agreement now includes y's unreadable reply (scan would let it through → '1' = agrees)
   assert.equal(rows.length, 1);
   const row = rows[0];
   assert.equal(row.calls, 6);
@@ -104,7 +111,7 @@ test('summarize: validity, empties, HTTP errors, repeat consistency, agreement',
   assert.equal(row.empty, 1);
   assert.equal(row.schemaOkPct, 4 / 5);
   assert.equal(row.consistencyPct, 0);            // x flips 1→0; y has an empty + error
-  assert.equal(row.expectedAgreePct, 3 / 4);      // x:1,1,0 + z:1
+  assert.equal(row.expectedAgreePct, 4 / 5);      // x:1,1,0 + y:(unreadable→1) + z:1
   assert.equal(row.reasoningTokens, 7);
 });
 
@@ -126,6 +133,17 @@ test('summarize: classify rejections (no summary) are left out of the stock-phra
   ]);
   assert.equal(row.stockPhrasesPerReply, 2);
   assert.deepEqual(stockPhraseHits('A significant SHIFT'), ['shift', 'significant']);
+});
+
+test('summarize: an unreadable reply to an expected-0 case counts as a miss, not an exclusion', () => {
+  const [row] = summarize([r({ expected: '0', check: checkRelevance('nope') }), r({ itemId: 'b', expected: '0', check: checkRelevance('0') })]);
+  assert.equal(row.expectedAgreePct, 1 / 2);
+});
+
+test('summarize: rationale repeat-consistency is not reported', () => {
+  const base = { task: 'rationale', itemId: 'a', variant: 'm', ok: true, latencyMs: 1, usage: null };
+  const [row] = summarize([{ ...base, repeat: 1, check: checkRationale('One.') }, { ...base, repeat: 2, check: checkRationale('Two.') }]);
+  assert.equal(row.consistencyPct, null);
 });
 
 test('blindOrder is deterministic per item and a permutation of the labels', () => {

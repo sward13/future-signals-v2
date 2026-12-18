@@ -123,6 +123,7 @@ async function main() {
 
   const perTask = Object.fromEntries(o.tasks.map((t) => [t, jobs.filter((j) => j.task === t).length]));
   console.log(`Jobs: ${JSON.stringify(perTask)} × ${o.variants.length} model(s) × ${o.repeats} repeat(s) = ${runs.length} calls`);
+  if (!jobs.length) fail('No jobs to run for these --tasks / --limit settings and this baseline.');
   if (o.dryRun) {
     console.log('Dry run — example request body:');
     console.log(JSON.stringify({ ...requestBody(o.variants[0], jobs[0]), messages: '[…]' }, null, 2));

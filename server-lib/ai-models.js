@@ -16,11 +16,12 @@
  * Env vars (all optional):
  *   OPENAI_MODEL_FAST, OPENAI_MODEL_SYNTHESIS          — model id per role
  *   OPENAI_REASONING_FAST, OPENAI_REASONING_SYNTHESIS  — reasoning_effort per role
- *     (none | minimal | low | medium | high). Unset = the parameter is not sent,
- *     which gpt-4o-mini requires (it rejects reasoning_effort). Newer models
- *     reason at a default effort when it's omitted — e.g. gpt-6-luna defaults
- *     to medium — so set the matching OPENAI_REASONING_* when you set a newer
- *     model, or a tiny output budget (api/scan.js) comes back empty.
+ *     (none | minimal | low | medium | high | omit). Unset is only allowed
+ *     while the role is on its default model (gpt-4o-mini rejects the
+ *     parameter, so nothing is sent). Overriding the model REQUIRES setting
+ *     this too — newer models otherwise reason at their default (gpt-6-luna:
+ *     medium) and empty small budgets; chatParams throws instead. "omit"
+ *     sends nothing, for a non-reasoning model that rejects the parameter.
  * Defaults keep current behaviour. Call sites use chatParams(role), which
  * returns { model, reasoning_effort? } to spread into the request body.
  *
@@ -58,6 +59,10 @@ const REASONING_ENV_VARS = Object.freeze({
 });
 
 export const REASONING_EFFORTS = Object.freeze(['none', 'minimal', 'low', 'medium', 'high']);
+// 'omit' = deliberately send no reasoning_effort (for a non-reasoning model
+// that rejects the parameter). Distinct from unset, which is only allowed
+// while the role is on its default model.
+const OMIT = 'omit';
 
 function readEnv(name) {
   const deno = globalThis.Deno;
@@ -84,9 +89,22 @@ export function chatModel(role, getEnv = readEnv) {
 export function reasoningEffort(role, getEnv = readEnv) {
   if (!Object.hasOwn(DEFAULT_MODELS, role)) throw new Error(`reasoningEffort: unknown role "${role}"`);
   const raw = getEnv(REASONING_ENV_VARS[role])?.trim().toLowerCase();
-  if (!raw) return null;
+  if (!raw) {
+    // A newer model with no effort set reasons at its own default (gpt-6-luna:
+    // medium), which empties small budgets — the relevance filter then fails
+    // open on every article. Make that combination an error, not a footgun.
+    const model = chatModel(role, getEnv);
+    if (model !== DEFAULT_MODELS[role]) {
+      throw new Error(
+        `${ENV_VARS[role]}="${model}" needs ${REASONING_ENV_VARS[role]} set too ` +
+        `(${REASONING_EFFORTS.join(' | ')}, or "${OMIT}" for a model without reasoning)`,
+      );
+    }
+    return null;
+  }
+  if (raw === OMIT) return null;
   if (!REASONING_EFFORTS.includes(raw)) {
-    throw new Error(`${REASONING_ENV_VARS[role]}="${raw}" is not one of ${REASONING_EFFORTS.join(', ')}`);
+    throw new Error(`${REASONING_ENV_VARS[role]}="${raw}" is not one of ${[...REASONING_EFFORTS, OMIT].join(', ')}`);
   }
   return raw;
 }
