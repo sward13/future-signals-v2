@@ -88,6 +88,13 @@ test('buildJobs: articles + fixtures, usable groups only, own cluster name exclu
   assert.deepEqual(by('rationale').map((j) => j.itemId), ['assign:a1']);
 });
 
+test('buildJobs namingExisting none hides the project clusters from the naming prompt', () => {
+  const [job] = buildJobs(BASELINE, FIXTURES, { tasks: ['naming'], namingExisting: 'none' });
+  assert.deepEqual(job.existingClusterNames, []);
+  assert.match(job.messages[0].content, /meaningfully distinct from all of these:\n\(none\)\n/);
+  assert.throws(() => buildJobs(BASELINE, FIXTURES, { namingExisting: 'some' }), /namingExisting/);
+});
+
 test('buildJobs honours task selection; limits trim baseline articles but never the fixtures', () => {
   const twoArticles = { ...BASELINE, candidates: [...BASELINE.candidates, { id: 'k2', input: { title: 'T2' }, output: {} }] };
   const jobs = buildJobs(twoArticles, FIXTURES, { tasks: ['relevance'], limit: { relevance: 1 } });

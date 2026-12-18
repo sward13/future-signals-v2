@@ -12,6 +12,7 @@
  *     --variant terra=gpt-6.1-terra:none \
  *     [--repeats 3] [--tasks relevance,classify,naming,rationale]
  *     [--limit naming=10 --limit rationale=30] [--concurrency 4] [--dry-run]
+ *     [--naming-existing project|none]   (none: hide current clusters so every model names every group)
  *
  * A variant is label=model or label=model:reasoning_effort. Request shape and
  * output budgets match the production call sites (server-lib/ai-eval.js).
@@ -53,6 +54,7 @@ function parseArgs(argv) {
     } else if (a === '--concurrency') o.concurrency = Number(next());
     else if (a === '--fixtures') o.fixtures = next();
     else if (a === '--out') o.out = next();
+    else if (a === '--naming-existing') o.namingExisting = next();
     else if (a === '--dry-run') o.dryRun = true;
     else throw new Error(`Unknown argument: ${a}`);
   }
@@ -116,7 +118,7 @@ async function main() {
 
   const baseline = JSON.parse(readFileSync(o.baseline, 'utf8'));
   const fixtures = JSON.parse(readFileSync(o.fixtures, 'utf8'));
-  const jobs = buildJobs(baseline, fixtures, { tasks: o.tasks, limit: o.limit });
+  const jobs = buildJobs(baseline, fixtures, { tasks: o.tasks, limit: o.limit, namingExisting: o.namingExisting ?? 'project' });
 
   const runs = [];
   for (const job of jobs) for (const variant of o.variants) for (let repeat = 1; repeat <= o.repeats; repeat++) runs.push({ job, variant, repeat });

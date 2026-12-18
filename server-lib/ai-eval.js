@@ -64,9 +64,14 @@ export function requestBody(variant, job) {
  *
  * @param {object}   baseline  output of scripts/ai-baseline.js
  * @param {object[]} fixtures  [{ id, title, summary_raw, expected_relevant, note }]
- * @param {object}   opts      { tasks: string[], limit: { [task]: number } }
+ * @param {object}   opts      { tasks: string[], limit: { [task]: number }, namingExisting: 'project' | 'none' }
+ *   namingExisting 'none' hides the project's current clusters from the naming
+ *   prompt. Use it to compare naming quality: the baseline groups were mostly
+ *   accepted (and often renamed) since, so with 'project' a careful model
+ *   rightly answers "assign to existing" and there's nothing to compare.
  */
-export function buildJobs(baseline, fixtures, { tasks = TASKS, limit = {} } = {}) {
+export function buildJobs(baseline, fixtures, { tasks = TASKS, limit = {}, namingExisting = 'project' } = {}) {
+  if (!['project', 'none'].includes(namingExisting)) throw new Error(`namingExisting must be 'project' or 'none'`);
   const jobs = [];
   const want = (t) => tasks.includes(t);
   const cap = (t, list) => (Number.isInteger(limit[t]) ? list.slice(0, limit[t]) : list);
@@ -116,7 +121,9 @@ export function buildJobs(baseline, fixtures, { tasks = TASKS, limit = {} } = {}
         // An accepted suggestion became a cluster with (usually) this name;
         // leaving it in "existing clusters" would invite assign_to_existing.
         const own = String(s.output.name ?? '').trim().toLowerCase();
-        const existing = p.existing_cluster_names.filter((n) => n.trim().toLowerCase() !== own);
+        const existing = namingExisting === 'none'
+          ? []
+          : p.existing_cluster_names.filter((n) => n.trim().toLowerCase() !== own);
         jobs.push({
           task: 'naming', itemId: `group:${s.id}`, existingClusterNames: existing,
           saved: { action: 'create_new', ...s.output },
