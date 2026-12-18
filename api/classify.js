@@ -1,6 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 import OpenAI from 'openai';
 import { cronSecretOk, bearerToken } from '../server-lib/cron-auth.js';
+import { chatModel, chatParams } from '../server-lib/ai-models.js';
+import { CLASSIFY_SYSTEM_PROMPT, MAX_COMPLETION_TOKENS, scannerUserMessage } from '../server-lib/ai-prompts.js';
 
 export const config = {
   maxDuration: 60,
@@ -13,24 +15,9 @@ const supabase = createClient(
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
-const STEEPLED = [
-  'Social', 'Technological', 'Economic', 'Environmental',
-  'Political', 'Legal', 'Ethical', 'Demographic'
-];
-
 const BATCH_SIZE = 50;            // reduced from 100 — conservative limit given longer relevance prompt
 const CLASSIFY_CONCURRENCY = 25;
 
-const SYSTEM_PROMPT = `You are a strategic foresight analyst. Given a news item, first determine whether it is relevant to strategic foresight — evidence of structural change in society, technology, economics, policy, environment, or culture that a professional analyst would track.
-
-If it is NOT relevant (commercial content, deals, product promotions, sponsored content, lifestyle content with no structural implications): return exactly: {"relevant": false}
-
-If it IS relevant, return JSON with three fields:
-- "relevant": true
-- "steepled": array of 1-3 categories from [${STEEPLED.join(', ')}]
-- "summary": 2-3 sentence summary focusing on future implications
-
-Return only valid JSON, no markdown.`;
 
 async function sendQuotaAlert(batchFailCount) {
   const adminEmail = process.env.ADMIN_EMAIL;
@@ -76,6 +63,10 @@ export default async function handler(req, res) {
   };
 
   try {
+    // Resolved once up front: a bad OPENAI_REASONING_FAST etc. throws here and
+    // returns a clear 500 instead of failing inside the per-chunk map.
+    const fastParams = chatParams('fast');
+
     const { data: pending } = await supabase
       .from('candidates')
       .select('*')
@@ -92,11 +83,11 @@ export default async function handler(req, res) {
         const chunkResults = await Promise.allSettled(
           chunk.map((candidate) =>
             openai.chat.completions.create({
-              model: 'gpt-4o-mini',
-              max_tokens: 300,
+              ...fastParams,
+              max_completion_tokens: MAX_COMPLETION_TOKENS.classify,
               messages: [
-                { role: 'system', content: SYSTEM_PROMPT },
-                { role: 'user', content: `${candidate.title}\n\n${candidate.summary_raw || ''}`.trim() },
+                { role: 'system', content: CLASSIFY_SYSTEM_PROMPT },
+                { role: 'user', content: scannerUserMessage(candidate.title, candidate.summary_raw) },
               ],
             })
           )
@@ -109,6 +100,7 @@ export default async function handler(req, res) {
       const rejectedIds   = [];
       const failedIds     = [];   // API errors → mark expired
       const quotaFailIds  = [];   // 429 quota errors → leave pending for retry
+      const unreadableIds = [];   // empty/truncated replies → leave pending for retry
 
       candidates.forEach((candidate, i) => {
         const result = classifyResults[i];
@@ -122,10 +114,22 @@ export default async function handler(req, res) {
           }
           return;
         }
+        // An empty or truncated reply is a model failure, not "relevant with no
+        // tags": a reasoning model can spend the whole budget on hidden
+        // reasoning. Don't fail open and don't expire it.
+        const choice  = result.value.choices[0];
+        const content = choice?.message?.content?.trim() || '';
+        if (!content || choice?.finish_reason === 'length') {
+          // Left pending (not expired) so a fixed config or a transient
+          // truncation retries next run instead of losing the article.
+          results.errors.push(`Classify ${candidate.id}: unreadable reply (finish_reason=${choice?.finish_reason ?? 'none'}, ${content.length} chars) — left pending`);
+          unreadableIds.push(candidate.id);
+          return;
+        }
         let steepled  = [];
         let summaryAi = null;
         try {
-          const parsed = JSON.parse(result.value.choices[0].message.content);
+          const parsed = JSON.parse(content);
           // Change 2: check relevant flag before processing
           if (parsed.relevant === false) {
             rejectedIds.push(candidate.id);
@@ -139,6 +143,11 @@ export default async function handler(req, res) {
         }
         classified.push({ ...candidate, steepled, summaryAi, classifyUsage: result.value.usage });
       });
+
+      if (unreadableIds.length > 0) {
+        results.candidates_unreadable = unreadableIds.length;
+        console.error(`[classify] ${unreadableIds.length} unreadable replies left pending (check OPENAI_MODEL_FAST / OPENAI_REASONING_FAST)`);
+      }
 
       // Mark API-failed candidates as expired so they don't block the queue.
       // Quota-failed (429) candidates are left as pending so they retry after top-up.
@@ -199,7 +208,7 @@ export default async function handler(req, res) {
 
         await supabase.from('ai_usage_log').insert({
           workspace_id: null,
-          model: 'gpt-4o-mini + text-embedding-3-small',
+          model: `${chatModel('fast')} + text-embedding-3-small`,
           operation: 'scan_classify_embed',
           input_tokens:  totalInputTokens  || null,
           output_tokens: totalOutputTokens || null,

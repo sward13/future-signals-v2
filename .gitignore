@@ -31,3 +31,6 @@ supabase/.temp/
 # Chrome extension build artifacts and design assets (kept local, not in source)
 extension/*.zip
 extension/screenshots/
+
+# AI baseline snapshots (contain project content) — see scripts/ai-baseline.js
+ai-baselines/

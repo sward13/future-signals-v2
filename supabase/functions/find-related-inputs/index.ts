@@ -1,6 +1,6 @@
 /**
  * find-related-inputs — finds project inputs related to a cluster and classifies
- * each as 'likely', 'possible', or 'challenges' via OpenAI gpt-4o-mini.
+ * each as 'likely', 'possible', or 'challenges' via the "fast" OpenAI chat model (server-lib/ai-models.js).
  *
  * Accepts: { cluster_id: string, project_id: string }
  * Returns: { likely: Result[], possible: Result[], challenges: Result[] }
@@ -10,11 +10,11 @@
  */
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { chatParams } from "../../../server-lib/ai-models.js";
 
 const SIMILARITY_THRESHOLD = 0.55;
 const MAX_PER_CATEGORY     = 5;
 const OPENAI_API_URL       = "https://api.openai.com/v1/chat/completions";
-const OPENAI_MODEL         = "gpt-4o-mini";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -73,6 +73,11 @@ serve(async (req: Request) => {
   try {
     const callerWorkspaceId = await getCallerWorkspaceId(req, supabase);
     if (!callerWorkspaceId) return respond({ error: "Unauthorised" }, 401);
+
+    // Validate the model config per request (not at module load): a bad
+    // OPENAI_MODEL_* / OPENAI_REASONING_* secret then returns a normal error
+    // response with CORS headers instead of failing the function at boot.
+    chatParams("fast");
 
     const { cluster_id, project_id } = await req.json() as {
       cluster_id: string;
@@ -233,8 +238,8 @@ async function callOpenAI(prompt: string): Promise<unknown> {
       "Authorization": `Bearer ${Deno.env.get("OPENAI_API_KEY")}`,
     },
     body: JSON.stringify({
-      model:      OPENAI_MODEL,
-      max_tokens: 2048,
+      ...chatParams("fast"),
+      max_completion_tokens: 2048,
       messages:   [{ role: "user", content: prompt }],
     }),
   });
@@ -245,7 +250,11 @@ async function callOpenAI(prompt: string): Promise<unknown> {
   }
 
   const data = await res.json();
-  const raw  = (data.choices[0].message.content as string).trim();
+  const choice = data.choices?.[0];
+  const raw  = String(choice?.message?.content ?? "").trim();
+  if (!raw || choice?.finish_reason === "length") {
+    throw new Error(`unreadable model reply (finish_reason=${choice?.finish_reason ?? "none"}, ${raw.length} chars)`);
+  }
   const json = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   return JSON.parse(json);
 }
