@@ -250,7 +250,11 @@ async function callOpenAI(prompt: string): Promise<unknown> {
   }
 
   const data = await res.json();
-  const raw  = (data.choices[0].message.content as string).trim();
+  const choice = data.choices?.[0];
+  const raw  = String(choice?.message?.content ?? "").trim();
+  if (!raw || choice?.finish_reason === "length") {
+    throw new Error(`unreadable model reply (finish_reason=${choice?.finish_reason ?? "none"}, ${raw.length} chars)`);
+  }
   const json = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   return JSON.parse(json);
 }

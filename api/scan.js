@@ -3,6 +3,7 @@ import OpenAI from 'openai';
 import Parser from 'rss-parser';
 import { cronSecretOk } from '../server-lib/cron-auth.js';
 import { chatParams } from '../server-lib/ai-models.js';
+import { MAX_COMPLETION_TOKENS, RELEVANCE_SYSTEM_PROMPT, parseRelevanceAnswer, scannerUserMessage } from '../server-lib/ai-prompts.js';
 
 export const config = {
   maxDuration: 60,
@@ -53,25 +54,20 @@ function isCommercialUrl(url) {
 // ── Change 1: LLM relevance gate ──────────────────────────────────────────────
 // Returns true (insert) on "1" or on any failure — fail open so a flaky API
 // call never blocks ingestion. Returns false only on a confident "0".
-const RELEVANCE_SYSTEM_PROMPT =
-  'You are a filter for a strategic foresight platform. Return 1 if this item is relevant ' +
-  'to strategic foresight — evidence of structural change in society, technology, economics, ' +
-  'policy, environment, or culture that a professional analyst would track. Return 0 if it is ' +
-  'commercial content (deals, discounts, promo codes, product roundups, gift guides, sponsored ' +
-  'content, advertisements, or product reviews). Return only 1 or 0. No other output.';
 
 async function checkRelevance(title, summaryRaw, sourceName, fastParams, results) {
   try {
     const resp = await openai.chat.completions.create({
       ...fastParams,
-      max_completion_tokens: 1,
+      max_completion_tokens: MAX_COMPLETION_TOKENS.relevance,
       messages: [
         { role: 'system', content: RELEVANCE_SYSTEM_PROMPT },
-        { role: 'user',   content: `${title}\n\n${summaryRaw || ''}`.trim() },
+        { role: 'user',   content: scannerUserMessage(title, summaryRaw) },
       ],
     });
     const choice = resp.choices[0];
-    const answer = choice?.message?.content?.trim();
+    const raw    = choice?.message?.content ?? null;
+    const answer = parseRelevanceAnswer(raw);
     if (answer === '0') {
       console.debug(`[scan] rejected: ${title} (${sourceName})`);
       return false;
@@ -79,10 +75,10 @@ async function checkRelevance(title, summaryRaw, sourceName, fastParams, results
     if (answer !== '1') {
       // Still fails open, but counted and logged: an empty reply or
       // finish_reason "length" usually means a reasoning model spent the
-      // 1-token budget on hidden reasoning (set OPENAI_REASONING_FAST), and
+      // small output budget on hidden reasoning (set OPENAI_REASONING_FAST), and
       // left silent it would let every article through unfiltered.
       results.relevance_unreadable = (results.relevance_unreadable || 0) + 1;
-      console.error(`[scan] relevance reply unreadable for "${title}" (finish_reason=${choice?.finish_reason ?? 'none'}, content=${JSON.stringify(answer ?? null)})`);
+      console.error(`[scan] relevance reply unreadable for "${title}" (finish_reason=${choice?.finish_reason ?? 'none'}, content=${JSON.stringify(raw)})`);
     }
     return true;
   } catch (err) {
