@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import OpenAI from 'openai';
 import { cronSecretOk, bearerToken } from '../server-lib/cron-auth.js';
+import { chatModel, chatParams } from '../server-lib/ai-models.js';
 
 export const config = {
   maxDuration: 60,
@@ -76,6 +77,10 @@ export default async function handler(req, res) {
   };
 
   try {
+    // Resolved once up front: a bad OPENAI_REASONING_FAST etc. throws here and
+    // returns a clear 500 instead of failing inside the per-chunk map.
+    const fastParams = chatParams('fast');
+
     const { data: pending } = await supabase
       .from('candidates')
       .select('*')
@@ -92,8 +97,8 @@ export default async function handler(req, res) {
         const chunkResults = await Promise.allSettled(
           chunk.map((candidate) =>
             openai.chat.completions.create({
-              model: 'gpt-4o-mini',
-              max_tokens: 300,
+              ...fastParams,
+              max_completion_tokens: 300,
               messages: [
                 { role: 'system', content: SYSTEM_PROMPT },
                 { role: 'user', content: `${candidate.title}\n\n${candidate.summary_raw || ''}`.trim() },
@@ -122,10 +127,20 @@ export default async function handler(req, res) {
           }
           return;
         }
+        // An empty or truncated reply is a model failure, not "relevant with no
+        // tags": a reasoning model can spend the whole budget on hidden
+        // reasoning. Treat it like an API error rather than failing open.
+        const choice  = result.value.choices[0];
+        const content = choice?.message?.content?.trim() || '';
+        if (!content || choice?.finish_reason === 'length') {
+          results.errors.push(`Classify ${candidate.id}: unreadable reply (finish_reason=${choice?.finish_reason ?? 'none'}, ${content.length} chars)`);
+          failedIds.push(candidate.id);
+          return;
+        }
         let steepled  = [];
         let summaryAi = null;
         try {
-          const parsed = JSON.parse(result.value.choices[0].message.content);
+          const parsed = JSON.parse(content);
           // Change 2: check relevant flag before processing
           if (parsed.relevant === false) {
             rejectedIds.push(candidate.id);
@@ -199,7 +214,7 @@ export default async function handler(req, res) {
 
         await supabase.from('ai_usage_log').insert({
           workspace_id: null,
-          model: 'gpt-4o-mini + text-embedding-3-small',
+          model: `${chatModel('fast')} + text-embedding-3-small`,
           operation: 'scan_classify_embed',
           input_tokens:  totalInputTokens  || null,
           output_tokens: totalOutputTokens || null,

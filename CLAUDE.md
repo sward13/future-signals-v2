@@ -6,7 +6,7 @@ Future Signals v2 is a strategic foresight SPA built with React + Vite. It guide
 
 **Stack:** React 18, Vite, React Flow (`@xyflow/react`), Supabase (auth + database + storage), Vercel (hosting), Tailwind CSS v4 (via `@tailwindcss/vite`) for migrated components; `tokens.js` inline styles for legacy components.
 
-**AI model stack:** OpenAI only — `text-embedding-3-small` for embeddings, `gpt-4o-mini` for classification/tagging, `gpt-4o` for enrichment and synthesis. Do NOT reference or use any Anthropic/Claude API in implementation.
+**AI model stack:** OpenAI only — `text-embedding-3-small` for embeddings; chat models are chosen per role in `server-lib/ai-models.js` (`fast`, `synthesis`; both default to `gpt-4o-mini`, which OpenAI retires from the API on 2027-01-14). Do NOT reference or use any Anthropic/Claude API in implementation.
 
 **Key principle:** AI supports but does not replace practitioner thinking. The UI should feel like a professional tool, not a consumer app.
 
@@ -803,6 +803,7 @@ Two patterns are in use, depending on the table's key column:
 ### Environment variable conventions
 - **Frontend (`src/`)**: only `VITE_`-prefixed vars are available to the client bundle — `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_ENABLE_QA_TOOLS`.
 - **Server-side (`api/*.js`, Supabase Edge Functions)**: bare names, never `VITE_`-prefixed — `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `OPENAI_API_KEY`, `CRON_SECRET`, `APP_URL`, `ADMIN_EMAIL`, `RESEND_API_KEY`, `EMAIL_RELAY_SECRET`, `UNSUBSCRIBE_SECRET`, `SAMPLE_TEMPLATE_PROJECT_ID` (added 2026-07-09 — the templates-account project id `cloneProject()` reads for the per-user clone; not a secret, set via `vercel env add ... --no-sensitive` so it stays readable, but still only ever read server-side, never client-supplied. Production: `566911c6-65b4-4648-962f-f0e662033cb8`. Preview/`workspace-refactor`: `44b699ff-0fb1-44fb-9eb6-17a077cc7c9d`).
+- **Chat model overrides** (added 2026-12-17, optional): `OPENAI_MODEL_FAST` (scan relevance filter, classify, find-related-inputs) and `OPENAI_MODEL_SYNTHESIS` (cluster names/descriptions/rationales), resolved by `server-lib/ai-models.js`; unset = `gpt-4o-mini`. Plus `OPENAI_REASONING_FAST` / `OPENAI_REASONING_SYNTHESIS` (`none|minimal|low|medium|high`; unset = parameter not sent, which `gpt-4o-mini` requires — but newer models then reason at their default, e.g. `gpt-6-luna` = medium, so set it alongside any newer model). Call sites spread `chatParams(role)`. **Set each in BOTH Vercel env vars (api/) AND Supabase Edge secrets (Edge Functions), per environment** — setting only one leaves the other half on the default. Never hardcode a chat model id in a call site. Send `max_completion_tokens`, not `max_tokens` (newer models reject the latter).
 
 ### Cron-triggered endpoints
 - Both Vercel functions (`api/scan.js`, `api/score.js`) and Supabase Edge Functions (`check-scanner-health`, `send-weekly-digest`) that run on a schedule check an `x-cron-secret` header against `CRON_SECRET` (`process.env.CRON_SECRET` / `Deno.env.get("CRON_SECRET")`) and return 401 on mismatch. Use this pattern for any new cron-triggered endpoint.

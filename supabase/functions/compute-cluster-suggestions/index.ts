@@ -5,7 +5,7 @@
  *                      cluster centroids and writes assignment suggestions.
  * mode 'new_clusters': excludes inputs matched by the assignment pass, then
  *                      runs agglomerative clustering on the remainder and names
- *                      each group via OpenAI gpt-4o-mini (existing-cluster aware).
+ *                      each group via the "synthesis" chat model (existing-cluster aware).
  * mode 'combined':     runs the assignment pass, then the new-clusters pass on
  *                      whatever remains unmatched, and returns both result sets
  *                      in one response.
@@ -16,6 +16,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 // Pure dedupe decision logic — shared with node:test (see server-lib/clusterSuggestionDedup.test.js).
 import { planNewClusterDedup } from "../../../server-lib/clusterSuggestionDedup.js";
+import { chatParams } from "../../../server-lib/ai-models.js";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -34,7 +35,6 @@ const SENSITIVITY_THRESHOLDS: Record<string, number> = {
 };
 
 const OPENAI_API_URL = "https://api.openai.com/v1/chat/completions";
-const OPENAI_MODEL   = "gpt-4o-mini";
 const OPENAI_EMBED_URL   = "https://api.openai.com/v1/embeddings";
 const OPENAI_EMBED_MODEL = "text-embedding-3-small";
 
@@ -177,6 +177,11 @@ serve(async (req: Request) => {
   try {
     const callerWorkspaceId = await getCallerWorkspaceId(req, supabase);
     if (!callerWorkspaceId) return respond({ error: "Unauthorised" }, 401);
+
+    // Validate the model config per request (not at module load): a bad
+    // OPENAI_MODEL_* / OPENAI_REASONING_* secret then returns a normal error
+    // response with CORS headers instead of failing the function at boot.
+    chatParams("synthesis");
 
     const body = await req.json();
     const {
@@ -535,7 +540,7 @@ function assignmentMatchesToRows(
 
 /**
  * Groups candidate inputs via agglomerative clustering, then names each group
- * with gpt-4o-mini. The model is shown existing cluster names and may respond
+ * with the synthesis model (server-lib/ai-models.js). It is shown existing cluster names and may respond
  * with 'assign_to_existing' instead of proposing a new cluster — those groups
  * become per-input assignment rows targeting the named existing cluster.
  */
@@ -868,8 +873,8 @@ Bad examples (never use this style):
       "Authorization": `Bearer ${Deno.env.get("OPENAI_API_KEY")}`,
     },
     body: JSON.stringify({
-      model:      OPENAI_MODEL,
-      max_tokens: 512,
+      ...chatParams("synthesis"),
+      max_completion_tokens: 512,
       messages:   [{ role: "user", content: prompt }],
     }),
   });
@@ -902,7 +907,7 @@ Bad examples (never use this style):
 // ─── Assignment rationale helpers ─────────────────────────────────────────────
 
 /**
- * Calls gpt-4o-mini to produce a one-sentence rationale explaining why an
+ * Calls the synthesis model to produce a one-sentence rationale explaining why an
  * input belongs in a given cluster. Returns null on failure so the caller can
  * still insert the row without a rationale.
  */
@@ -940,8 +945,8 @@ Respond with a single sentence of no more than 20 words. No preamble.`;
         "Authorization": `Bearer ${Deno.env.get("OPENAI_API_KEY")}`,
       },
       body: JSON.stringify({
-        model:      OPENAI_MODEL,
-        max_tokens: 128,
+        ...chatParams("synthesis"),
+        max_completion_tokens: 128,
         messages:   [{ role: "user", content: prompt }],
       }),
     });
