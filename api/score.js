@@ -107,6 +107,7 @@ export default async function handler(req, res) {
         .in('status', ['scored', 'promoted'])
         .gte('ingested_at', lookbackDate.toISOString())
         .order('ingested_at', { ascending: true })
+        .order('id', { ascending: true }) // tiebreak: one scan batch shares ingested_at
         .range(candFrom, candFrom + PAGE_SIZE - 1);
       if (candidatesError) throw candidatesError;
       candidateRows.push(...(page ?? []));

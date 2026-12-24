@@ -1,4 +1,4 @@
-import { canonicalUrl } from '../server-lib/canonical-url.js';
+import { canonicalUrl, firstPerCanonicalUrl } from '../server-lib/canonical-url.js';
 import { createClient } from '@supabase/supabase-js';
 import OpenAI from 'openai';
 import { scoreCandidate } from '../server-lib/scoring.js';
@@ -76,7 +76,10 @@ export default async function handler(req, res) {
           classification: suggestion.classification,
         }];
       })
-      .sort((a, b) => b.score - a.score);
+      .sort((a, b) => b.score - a.score)
+      // One per article: older scanner copies of a paper sit in the Inbox under
+      // different raw URLs. Sorted first, so the highest-scoring copy is kept.
+      .filter(firstPerCanonicalUrl(c => c.input.source_url));
 
     // Resolve source_name and source_credibility for each inbox input.
     // score.js stores candidate_id in metadata; follow that to candidates → sources.
@@ -223,13 +226,7 @@ export default async function handler(req, res) {
       });
 
       const fallbackScored = (pool || [])
-        .filter(c => {
-          // Skip articles already in the result, and later copies of one article.
-          const canonical = canonicalUrl(c.url);
-          if (existingUrls.has(canonical)) return false;
-          existingUrls.add(canonical);
-          return true;
-        })
+        .filter(c => !existingUrls.has(canonicalUrl(c.url)))
         .map(c => {
           const embedding = c.embedding
             ? (typeof c.embedding === 'string' ? JSON.parse(c.embedding) : c.embedding)
@@ -251,7 +248,9 @@ export default async function handler(req, res) {
             }),
           };
         })
-        .sort((a, b) => b.score - a.score);
+        .sort((a, b) => b.score - a.score)
+        // Copies of one article: keep the best-scoring one (sorted first).
+        .filter(firstPerCanonicalUrl(c => c.source_url));
 
       result.push(...fallbackScored.slice(0, RESULT_LIMIT - result.length));
     }

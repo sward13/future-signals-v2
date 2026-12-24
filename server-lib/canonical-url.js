@@ -139,3 +139,21 @@ export function newestPerCanonicalUrl(candidates) {
   candidates.forEach((c, i) => lastIndex.set(canonicalUrl(c.url), i));
   return candidates.filter((c, i) => lastIndex.get(canonicalUrl(c.url)) === i);
 }
+
+/**
+ * Returns a stateful predicate for Array#filter that keeps the first item per
+ * canonical URL. Sort first so the item you want to keep comes first.
+ *
+ * @template T
+ * @param {(item: T) => string} getUrl
+ * @returns {(item: T) => boolean}
+ */
+export function firstPerCanonicalUrl(getUrl) {
+  const seen = new Set();
+  return (item) => {
+    const key = canonicalUrl(getUrl(item));
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  };
+}

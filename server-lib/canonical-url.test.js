@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { canonicalUrl, lookupUrls, newItemsOnly, newestPerCanonicalUrl, uniqueByCanonicalUrl } from './canonical-url.js';
+import { canonicalUrl, firstPerCanonicalUrl, lookupUrls, newItemsOnly, newestPerCanonicalUrl, uniqueByCanonicalUrl } from './canonical-url.js';
 
 // Real prod links (2026-12): the same PubMed paper, fetched on consecutive days.
 // Only the tracking params differ (ff= is the fetch timestamp), so the scanner's
@@ -129,4 +129,13 @@ test('newestPerCanonicalUrl keeps only the newest copy of each article, in order
     { id: 'new', url: 'https://pubmed.ncbi.nlm.nih.gov/42909227/' },
   ];
   assert.deepEqual(newestPerCanonicalUrl(rows).map((r) => r.id), ['other', 'new']);
+});
+
+test('firstPerCanonicalUrl keeps the first item per article', () => {
+  const rows = [
+    { id: 'best', u: PUBMED_DAY_2 },
+    { id: 'x', u: 'https://example.com/x' },
+    { id: 'worse', u: PUBMED_DAY_1 },
+  ];
+  assert.deepEqual(rows.filter(firstPerCanonicalUrl((r) => r.u)).map((r) => r.id), ['best', 'x']);
 });
