@@ -112,6 +112,14 @@ async function processSource(source, results, fastParams) {
     const feed = await parser.parseURL(source.url);
     results.sources_processed++;
 
+    // Stamp the fetch now, before any early return: with dedup working, a
+    // healthy feed often has nothing new, and check-scanner-health reads a
+    // stale last_fetched_at as a dead source.
+    await supabase
+      .from('sources')
+      .update({ last_fetched_at: new Date().toISOString() })
+      .eq('id', source.id);
+
     // Links are canonicalized (tracking params stripped) before dedup and
     // insert — PubMed's per-fetch params otherwise make one paper a new URL
     // every day. Also drops repeats within this feed. See server-lib/canonical-url.js.
@@ -200,12 +208,6 @@ async function processSource(source, results, fastParams) {
         results.candidates_fetched += inserted?.length ?? 0;
       }
     }
-
-    // Update last_fetched_at
-    await supabase
-      .from('sources')
-      .update({ last_fetched_at: new Date().toISOString() })
-      .eq('id', source.id);
 
   } catch (sourceError) {
     results.errors.push(`Source ${source.name}: ${sourceError.message}`);

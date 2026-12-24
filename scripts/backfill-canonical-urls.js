@@ -65,8 +65,9 @@ async function main() {
   // Which canonical targets already exist on some candidate?
   const targets = [...new Set(rows.map((r) => canonicalUrl(r.url)).filter((u, i) => u && u !== rows[i].url))];
   const taken = new Set();
-  for (let i = 0; i < targets.length; i += 50) {
-    const { data, error } = await supabase.from('candidates').select('url').in('url', targets.slice(i, i + 50));
+  // Chunks of 10: long URLs in one .in() GET can exceed URL length limits.
+  for (let i = 0; i < targets.length; i += 10) {
+    const { data, error } = await supabase.from('candidates').select('url').in('url', targets.slice(i, i + 10));
     if (error) fail(`checking existing canonical URLs: ${error.message}`);
     for (const r of data) taken.add(r.url);
   }

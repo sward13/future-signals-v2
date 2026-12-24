@@ -1,3 +1,4 @@
+import { canonicalUrl } from '../server-lib/canonical-url.js';
 import { createClient } from '@supabase/supabase-js';
 import OpenAI from 'openai';
 import { scoreCandidate } from '../server-lib/scoring.js';
@@ -136,7 +137,9 @@ export default async function handler(req, res) {
     // Read them directly rather than re-embedding and re-scoring.
 
     if (result.length < RESULT_LIMIT) {
-      const existingUrls = new Set(result.map(c => c.source_url));
+      // Canonical URLs (tracking params stripped): older copies of one PubMed
+      // paper are stored under different raw URLs. See server-lib/canonical-url.js.
+      const existingUrls = new Set(result.map(c => canonicalUrl(c.source_url)));
 
       const { data: pcRows } = await supabase
         .from('project_candidates')
@@ -172,7 +175,9 @@ export default async function handler(req, res) {
             if (!cand) return null;
             const src  = pcSourceMap[cand.source_id];
             const pc   = pcScoreMap[id];
-            if (existingUrls.has(cand.url)) return null;
+            const canonical = canonicalUrl(cand.url);
+            if (existingUrls.has(canonical)) return null;
+            existingUrls.add(canonical); // drop later copies of the same article too
             return {
               id:                 cand.id,
               title:              cand.title,
@@ -200,7 +205,7 @@ export default async function handler(req, res) {
     // Candidates already present in result are excluded by source_url.
 
     if (result.length < RESULT_LIMIT) {
-      const existingUrls = new Set(result.map(c => c.source_url));
+      const existingUrls = new Set(result.map(c => canonicalUrl(c.source_url)));
 
       let keyQuestionEmbedding = null;
       if (project.question?.trim()) {
@@ -218,7 +223,13 @@ export default async function handler(req, res) {
       });
 
       const fallbackScored = (pool || [])
-        .filter(c => !existingUrls.has(c.url))
+        .filter(c => {
+          // Skip articles already in the result, and later copies of one article.
+          const canonical = canonicalUrl(c.url);
+          if (existingUrls.has(canonical)) return false;
+          existingUrls.add(canonical);
+          return true;
+        })
         .map(c => {
           const embedding = c.embedding
             ? (typeof c.embedding === 'string' ? JSON.parse(c.embedding) : c.embedding)

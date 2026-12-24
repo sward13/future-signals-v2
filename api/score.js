@@ -117,13 +117,16 @@ export default async function handler(req, res) {
     // One candidate per article: older copies stored under different raw URLs
     // (before scan.js canonicalized links) would otherwise each be promoted.
     // candidateRows is oldest-first, so the newest copy is the one kept.
-    const allCandidates = newestPerCanonicalUrl(candidateRows)
-      .map(c => ({
-        ...c,
-        embedding: typeof c.embedding === 'string' ? JSON.parse(c.embedding) : c.embedding,
-      }))
-      .filter(c => c.embedding)
-      .map(c => ({ ...c, _norm: norm(c.embedding) }));
+    // Embeddings are filtered first, so a newest copy without one can't knock
+    // out an older copy that has one.
+    const allCandidates = newestPerCanonicalUrl(
+      candidateRows
+        .map(c => ({
+          ...c,
+          embedding: typeof c.embedding === 'string' ? JSON.parse(c.embedding) : c.embedding,
+        }))
+        .filter(c => c.embedding),
+    ).map(c => ({ ...c, _norm: norm(c.embedding) }));
 
     if (!allCandidates.length) return res.status(200).json({ success: true, results });
 

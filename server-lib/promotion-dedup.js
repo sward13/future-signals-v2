@@ -38,18 +38,29 @@ export async function workspaceHasCandidate(supabase, { workspaceId, sourceUrl, 
   // canonically in JS. Separate queries rather than one `.or()`: URLs
   // routinely contain commas/parentheses (Lancet PII URLs), which break
   // PostgREST's or() syntax.
-  if (sourceUrl) {
-    const canonical = canonicalUrl(sourceUrl);
-    const base = canonical.split(/[?#]/)[0];
-    const { data, error } = await supabase
-      .from('inputs')
-      .select('id, source_url')
-      .eq('workspace_id', workspaceId)
-      .like('source_url', `${base}%`)
-      .limit(URL_MATCH_LIMIT);
+  const canonical = sourceUrl ? canonicalUrl(sourceUrl) : '';
+  if (canonical) {
+    // Prefix for LIKE: the base, cut at any backslash (LIKE's escape char).
+    // Deliberately not escaped otherwise: a `%`/`_` in a URL only widens the
+    // match, never excludes the literal URL, and the canonical comparison
+    // filters out anything extra.
+    const prefix = canonical.split(/[?#]/)[0].split('\\')[0];
+    // Paged, not capped: when a kept param identifies the content (YouTube's
+    // ?v=), every article on the site shares the base.
+    for (let from = 0; ; from += URL_PAGE_SIZE) {
+      const { data, error } = await supabase
+        .from('inputs')
+        .select('id, source_url')
+        .eq('workspace_id', workspaceId)
+        .like('source_url', `${prefix}%`)
+        .order('id')
+        .range(from, from + URL_PAGE_SIZE - 1);
 
-    if (error) throw new Error(`dedup check on source_url failed: ${error.message}`);
-    if ((data ?? []).some((row) => canonicalUrl(row.source_url) === canonical)) return true;
+      if (error) throw new Error(`dedup check on source_url failed: ${error.message}`);
+      const rows = data ?? [];
+      if (rows.some((row) => canonicalUrl(row.source_url) === canonical)) return true;
+      if (rows.length < URL_PAGE_SIZE) break;
+    }
   }
 
   if (candidateId) {
@@ -67,9 +78,4 @@ export async function workspaceHasCandidate(supabase, { workspaceId, sourceUrl, 
   return false;
 }
 
-// Inputs in one workspace sharing a URL base are few (copies of one article,
-// or links that only differ by query). Generous so a match isn't cut off.
-// The base is deliberately NOT LIKE-escaped: a `%`/`_` in a URL can only
-// widen the prefix match, never exclude the literal URL, and the canonical
-// comparison above filters out anything extra.
-const URL_MATCH_LIMIT = 200;
+const URL_PAGE_SIZE = 500;

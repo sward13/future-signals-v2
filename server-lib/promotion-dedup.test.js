@@ -18,8 +18,10 @@ function fakeClient(rows, { error = null } = {}) {
         eq(col, val) { filters.push([col, val, "eq"]); return builder; },
         // Postgres LIKE with backslash escapes: % → any, _ → one char.
         like(col, pattern) { filters.push([col, pattern, "like"]); return builder; },
-        limit(n) {
-          calls.push(filters.map(([col, val]) => [col, val]));
+        order() { return builder; },
+        range(from, to) { return builder.limit(to + 1, from); },
+        limit(n, offset = 0) {
+          if (offset === 0) calls.push(filters.map(([col, val]) => [col, val]));
           if (error) return Promise.resolve({ data: null, error });
           const read = (row, col) =>
             col === "metadata->>candidate_id" ? row.metadata?.candidate_id : row[col];
@@ -32,7 +34,7 @@ function fakeClient(rows, { error = null } = {}) {
             : read(r, col) === val;
           const data = rows
             .filter((r) => filters.every((f) => match(r, f)))
-            .slice(0, n)
+            .slice(offset, n)
             .map((r) => ({ id: r.id, source_url: r.source_url }));
           return Promise.resolve({ data, error: null });
         },
@@ -128,4 +130,26 @@ test("a kept content param still distinguishes articles", async () => {
   const db = fakeClient([{ id: "m", workspace_id: WS, source_url: "https://www.youtube.com/watch?v=a&utm_source=x", metadata: {} }]);
   assert.equal(await workspaceHasCandidate(db, { workspaceId: WS, sourceUrl: "https://www.youtube.com/watch?v=b" }), false);
   assert.equal(await workspaceHasCandidate(db, { workspaceId: WS, sourceUrl: "https://www.youtube.com/watch?v=a" }), true);
+});
+
+test("finds the match even when many inputs share the URL base (no row cap)", async () => {
+  // YouTube's ?v= is kept by canonicalUrl, so every video shares the base.
+  const rows = Array.from({ length: 1250 }, (_, i) => ({
+    id: `y${String(i).padStart(4, "0")}`, workspace_id: WS,
+    source_url: `https://www.youtube.com/watch?v=${i}`, metadata: {},
+  }));
+  const db = fakeClient(rows);
+  assert.equal(await workspaceHasCandidate(db, { workspaceId: WS, sourceUrl: "https://www.youtube.com/watch?v=1240&utm_source=x" }), true);
+  assert.equal(await workspaceHasCandidate(db, { workspaceId: WS, sourceUrl: "https://www.youtube.com/watch?v=99999" }), false);
+});
+
+test("a backslash in the URL doesn't break the match", async () => {
+  const url = "https://ex.com/a\\b?x=1";
+  const db = fakeClient([{ id: "m", workspace_id: WS, source_url: url, metadata: {} }]);
+  assert.equal(await workspaceHasCandidate(db, { workspaceId: WS, sourceUrl: url }), true);
+});
+
+test("a blank sourceUrl skips the URL check instead of matching everything", async () => {
+  const db = fakeClient([{ id: "m", workspace_id: WS, source_url: "", metadata: {} }]);
+  assert.equal(await workspaceHasCandidate(db, { workspaceId: WS, sourceUrl: "   ", candidateId: "c" }), false);
 });
