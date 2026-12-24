@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import OpenAI from 'openai';
 import Parser from 'rss-parser';
-import { uniqueByCanonicalUrl } from '../server-lib/canonical-url.js';
+import { lookupUrls, newItemsOnly, uniqueByCanonicalUrl } from '../server-lib/canonical-url.js';
 import { cronSecretOk } from '../server-lib/cron-auth.js';
 import { chatParams } from '../server-lib/ai-models.js';
 import { MAX_COMPLETION_TOKENS, RELEVANCE_SYSTEM_PROMPT, parseRelevanceAnswer, scannerUserMessage } from '../server-lib/ai-prompts.js';
@@ -114,15 +114,16 @@ async function processSource(source, results, fastParams) {
 
     if (items.length === 0) return;
 
-    // Batch dedup: one query for all URLs in this feed (replaces N individual queries)
-    const urls = items.map((item) => item.link);
+    // Batch dedup: one query for all URLs in this feed. Looks up both the
+    // canonical and the original link, so candidates stored before
+    // canonicalization (with tracking params) still match.
     const { data: existing } = await supabase
       .from('candidates')
       .select('url')
-      .in('url', urls);
+      .in('url', lookupUrls(items));
 
     const existingUrls = new Set((existing || []).map((r) => r.url));
-    const newItems = items.filter((item) => !existingUrls.has(item.link));
+    const newItems = newItemsOnly(items, existingUrls);
 
     if (newItems.length > 0) {
       // Change 3: URL pattern filter — synchronous, no API cost
@@ -157,13 +158,12 @@ async function processSource(source, results, fastParams) {
 
       if (relevantItems.length === 0) return;
 
-      // Only count items that pass all filters and will be inserted
-      results.candidates_fetched += relevantItems.length;
-
-      // Bulk insert relevant candidates in a single query
-      const { error: insertError } = await supabase
+      // Bulk insert, skipping URLs already stored. Two feeds can list the same
+      // article (two PubMed feeds now share one canonical link); a plain insert
+      // would fail on the url unique constraint and lose the whole batch.
+      const { data: inserted, error: insertError } = await supabase
         .from('candidates')
-        .insert(
+        .upsert(
           relevantItems.map((item) => ({
             source_id: source.id,
             title: item.title.trim(),
@@ -171,12 +171,16 @@ async function processSource(source, results, fastParams) {
             published_at: item.pubDate ? new Date(item.pubDate).toISOString() : null,
             summary_raw: item.contentSnippet || item.summary || null,
             status: 'pending',
-          }))
-        );
+          })),
+          { onConflict: 'url', ignoreDuplicates: true },
+        )
+        .select('id');
 
-      if (insertError && insertError.code !== '23505') {
-        // 23505 = unique violation (race condition between parallel sources) — safe to ignore
+      if (insertError) {
         results.errors.push(`Insert error for source ${source.name}: ${insertError.message}`);
+      } else {
+        // Count only rows actually saved (skipped duplicates aren't returned).
+        results.candidates_fetched += inserted?.length ?? 0;
       }
     }
 

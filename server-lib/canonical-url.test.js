@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { canonicalUrl, uniqueByCanonicalUrl } from './canonical-url.js';
+import { canonicalUrl, lookupUrls, newItemsOnly, uniqueByCanonicalUrl } from './canonical-url.js';
 
 // Real prod links (2026-12): the same PubMed paper, fetched on consecutive days.
 // Only the tracking params differ (ff= is the fetch timestamp), so the scanner's
@@ -47,6 +47,9 @@ test('URLs with nothing to strip are returned byte-for-byte unchanged', () => {
     'https://www.nejm.org/doi/full/10.1056/NEJMra2500106?af=R&rss=currentIssue',
     'https://example.com/search?q=a+b%20c&page=2#section',
     'https://example.com/plain',
+    'https://example.com/a?',
+    'https://example.com/a?id=1&',
+    'https://example.com/a?&id=1',
   ]) assert.equal(canonicalUrl(url), url);
 });
 
@@ -75,9 +78,29 @@ test('uniqueByCanonicalUrl canonicalizes links and drops repeats within one feed
     { title: 'B', link: 'https://example.com/b?utm_medium=rss' },
   ];
   assert.deepEqual(uniqueByCanonicalUrl(items), [
-    { title: 'A', link: 'https://pubmed.ncbi.nlm.nih.gov/42909227/' },
-    { title: 'B', link: 'https://example.com/b' },
+    { title: 'A', link: 'https://pubmed.ncbi.nlm.nih.gov/42909227/', rawLink: PUBMED_DAY_1 },
+    { title: 'B', link: 'https://example.com/b', rawLink: 'https://example.com/b?utm_medium=rss' },
   ]);
   // Input items are not mutated.
   assert.equal(items[0].link, PUBMED_DAY_1);
+});
+
+test('empty segments are tidied only when a tracking param is actually removed', () => {
+  assert.equal(canonicalUrl('https://example.com/a?id=1&&utm_source=x&'), 'https://example.com/a?id=1');
+});
+
+test('an item is known if either its canonical or its original link is stored', () => {
+  const STAT_RAW = 'https://www.statnews.com/2026/04/02/x/?utm_campaign=rss';
+  const items = uniqueByCanonicalUrl([
+    { link: STAT_RAW },                                  // stored before canonicalization
+    { link: PUBMED_DAY_2 },                              // stored canonical (after backfill)
+    { link: 'https://example.com/new?utm_source=feed' }, // genuinely new
+  ]);
+  assert.deepEqual(lookupUrls(items).sort(), [
+    'https://example.com/new', 'https://example.com/new?utm_source=feed',
+    'https://pubmed.ncbi.nlm.nih.gov/42909227/', PUBMED_DAY_2,
+    'https://www.statnews.com/2026/04/02/x/', STAT_RAW,
+  ].sort());
+  const existing = new Set([STAT_RAW, 'https://pubmed.ncbi.nlm.nih.gov/42909227/']);
+  assert.deepEqual(newItemsOnly(items, existing).map((i) => i.link), ['https://example.com/new']);
 });
