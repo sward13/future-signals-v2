@@ -1,3 +1,4 @@
+import { newestPerCanonicalUrl } from '../server-lib/canonical-url.js';
 import { createClient } from '@supabase/supabase-js';
 import OpenAI from 'openai';
 import {
@@ -106,6 +107,7 @@ export default async function handler(req, res) {
         .in('status', ['scored', 'promoted'])
         .gte('ingested_at', lookbackDate.toISOString())
         .order('ingested_at', { ascending: true })
+        .order('id', { ascending: true }) // tiebreak: one scan batch shares ingested_at
         .range(candFrom, candFrom + PAGE_SIZE - 1);
       if (candidatesError) throw candidatesError;
       candidateRows.push(...(page ?? []));
@@ -113,13 +115,19 @@ export default async function handler(req, res) {
       candFrom += PAGE_SIZE;
     }
 
-    const allCandidates = candidateRows
-      .map(c => ({
-        ...c,
-        embedding: typeof c.embedding === 'string' ? JSON.parse(c.embedding) : c.embedding,
-      }))
-      .filter(c => c.embedding)
-      .map(c => ({ ...c, _norm: norm(c.embedding) }));
+    // One candidate per article: older copies stored under different raw URLs
+    // (before scan.js canonicalized links) would otherwise each be promoted.
+    // candidateRows is oldest-first, so the newest copy is the one kept.
+    // Embeddings are filtered first, so a newest copy without one can't knock
+    // out an older copy that has one.
+    const allCandidates = newestPerCanonicalUrl(
+      candidateRows
+        .map(c => ({
+          ...c,
+          embedding: typeof c.embedding === 'string' ? JSON.parse(c.embedding) : c.embedding,
+        }))
+        .filter(c => c.embedding),
+    ).map(c => ({ ...c, _norm: norm(c.embedding) }));
 
     if (!allCandidates.length) return res.status(200).json({ success: true, results });
 
@@ -412,7 +420,7 @@ export default async function handler(req, res) {
           .eq('id', candidate.source_id)
           .single();
 
-        await supabase.from('inputs').insert({
+        const { error: insertError } = await supabase.from('inputs').insert({
           workspace_id: project.workspace_id,
           project_id: null,
           name: candidate.title,
@@ -441,6 +449,8 @@ export default async function handler(req, res) {
             classification: topProject.classification,
           },
         });
+        // A failed insert must not mark the candidate promoted (caught below).
+        if (insertError) throw new Error(`input insert failed: ${insertError.message}`);
 
         results.candidates_promoted++;
 

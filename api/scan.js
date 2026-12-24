@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import OpenAI from 'openai';
 import Parser from 'rss-parser';
+import { lookupUrls, newItemsOnly, uniqueByCanonicalUrl } from '../server-lib/canonical-url.js';
 import { cronSecretOk } from '../server-lib/cron-auth.js';
 import { chatParams } from '../server-lib/ai-models.js';
 import { MAX_COMPLETION_TOKENS, RELEVANCE_SYSTEM_PROMPT, parseRelevanceAnswer, scannerUserMessage } from '../server-lib/ai-prompts.js';
@@ -22,6 +23,15 @@ const parser = new Parser({
 });
 
 const MAX_CANDIDATES_PER_SOURCE = 20;
+const LOOKUP_CHUNK = 10;
+
+// An unparseable pubDate made toISOString() throw and lost the source's whole
+// batch; a bad date now just becomes null.
+function parsePubDate(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
 const SOURCE_CONCURRENCY = 10;     // parallel RSS fetches at a time
 
 // ── Source URL validation (same rules as api/scrape.js) ──────────────────────
@@ -102,21 +112,45 @@ async function processSource(source, results, fastParams) {
     const feed = await parser.parseURL(source.url);
     results.sources_processed++;
 
-    const items = feed.items
-      .slice(0, MAX_CANDIDATES_PER_SOURCE)
-      .filter((item) => item.link && item.title && typeof item.title !== 'object');
+    // Links are canonicalized (tracking params stripped) before dedup and
+    // insert — PubMed's per-fetch params otherwise make one paper a new URL
+    // every day. Also drops repeats within this feed. See server-lib/canonical-url.js.
+    const items = uniqueByCanonicalUrl(
+      feed.items
+        .slice(0, MAX_CANDIDATES_PER_SOURCE)
+        .filter((item) => item.link && item.title && typeof item.title !== 'object'),
+    );
 
     if (items.length === 0) return;
 
-    // Batch dedup: one query for all URLs in this feed (replaces N individual queries)
-    const urls = items.map((item) => item.link);
-    const { data: existing } = await supabase
-      .from('candidates')
-      .select('url')
-      .in('url', urls);
+    // Batch dedup: one query for all URLs in this feed. Looks up both the
+    // canonical and the original link, so candidates stored before
+    // canonicalization (with tracking params) still match.
+    // Chunked: raw PubMed links run ~350 characters, and 20 items × (raw +
+    // canonical) in one GET can exceed URL length limits. A failed lookup
+    // skips the source rather than treating every item as new (which would
+    // spend a relevance call on each).
+    const existingUrls = new Set();
+    const urls = lookupUrls(items);
+    for (let i = 0; i < urls.length; i += LOOKUP_CHUNK) {
+      const { data: existing, error: lookupError } = await supabase
+        .from('candidates')
+        .select('url')
+        .in('url', urls.slice(i, i + LOOKUP_CHUNK));
+      if (lookupError) throw new Error(`dedup lookup failed: ${lookupError.message}`);
+      for (const r of existing ?? []) existingUrls.add(r.url);
+    }
+    const newItems = newItemsOnly(items, existingUrls);
 
-    const existingUrls = new Set((existing || []).map((r) => r.url));
-    const newItems = items.filter((item) => !existingUrls.has(item.link));
+    // Stamp the fetch once the feed has real items and the dedup lookup worked,
+    // but before the "nothing new" early returns: with dedup working, a healthy
+    // feed often has nothing new, and check-scanner-health reads a stale
+    // last_fetched_at as a dead source. An empty or broken feed stays unstamped.
+    const { error: stampError } = await supabase
+      .from('sources')
+      .update({ last_fetched_at: new Date().toISOString() })
+      .eq('id', source.id);
+    if (stampError) results.errors.push(`Source ${source.name}: last_fetched_at update failed — ${stampError.message}`);
 
     if (newItems.length > 0) {
       // Change 3: URL pattern filter — synchronous, no API cost
@@ -151,34 +185,31 @@ async function processSource(source, results, fastParams) {
 
       if (relevantItems.length === 0) return;
 
-      // Only count items that pass all filters and will be inserted
-      results.candidates_fetched += relevantItems.length;
-
-      // Bulk insert relevant candidates in a single query
-      const { error: insertError } = await supabase
+      // Bulk insert, skipping URLs already stored. Two feeds can list the same
+      // article (two PubMed feeds now share one canonical link); a plain insert
+      // would fail on the url unique constraint and lose the whole batch.
+      const { data: inserted, error: insertError } = await supabase
         .from('candidates')
-        .insert(
+        .upsert(
           relevantItems.map((item) => ({
             source_id: source.id,
             title: item.title.trim(),
             url: item.link,
-            published_at: item.pubDate ? new Date(item.pubDate).toISOString() : null,
+            published_at: parsePubDate(item.pubDate),
             summary_raw: item.contentSnippet || item.summary || null,
             status: 'pending',
-          }))
-        );
+          })),
+          { onConflict: 'url', ignoreDuplicates: true },
+        )
+        .select('id');
 
-      if (insertError && insertError.code !== '23505') {
-        // 23505 = unique violation (race condition between parallel sources) — safe to ignore
+      if (insertError) {
         results.errors.push(`Insert error for source ${source.name}: ${insertError.message}`);
+      } else {
+        // Count only rows actually saved (skipped duplicates aren't returned).
+        results.candidates_fetched += inserted?.length ?? 0;
       }
     }
-
-    // Update last_fetched_at
-    await supabase
-      .from('sources')
-      .update({ last_fetched_at: new Date().toISOString() })
-      .eq('id', source.id);
 
   } catch (sourceError) {
     results.errors.push(`Source ${source.name}: ${sourceError.message}`);
