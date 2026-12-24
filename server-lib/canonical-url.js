@@ -53,13 +53,17 @@ export function canonicalUrl(url) {
     return trimmed;
   }
 
-  const queryStart = trimmed.indexOf('?');
+  // The fragment is found first: a `?` after `#` (hash routers) is part of
+  // the fragment, not a query string, and is left alone.
+  const hashStart = trimmed.indexOf('#');
+  const beforeHash = hashStart === -1 ? trimmed : trimmed.slice(0, hashStart);
+  const hash = hashStart === -1 ? '' : trimmed.slice(hashStart);
+
+  const queryStart = beforeHash.indexOf('?');
   if (queryStart === -1) return trimmed;
 
-  const hashStart = trimmed.indexOf('#', queryStart);
-  const base = trimmed.slice(0, queryStart);
-  const query = trimmed.slice(queryStart + 1, hashStart === -1 ? undefined : hashStart);
-  const hash = hashStart === -1 ? '' : trimmed.slice(hashStart);
+  const base = beforeHash.slice(0, queryStart);
+  const query = beforeHash.slice(queryStart + 1);
 
   const hostParams = HOST_TRACKING_PARAMS[host];
   const isTracking = (segment) => {
@@ -81,36 +85,57 @@ export function canonicalUrl(url) {
 
 /**
  * Canonicalizes each item's `link` and drops later items whose canonical link
- * repeats an earlier one (a feed can list the same article twice). The
- * original link is kept as `rawLink` so dedup can also match candidates stored
- * before canonicalization. Returns new objects; the input is not mutated.
+ * repeats an earlier one (a feed can list the same article twice), and items
+ * whose link is blank. Every original link per article is kept in `rawLinks`
+ * so dedup can also match candidates stored before canonicalization. Returns
+ * new objects; the input is not mutated.
  *
  * @template {{ link: string }} T
  * @param {T[]} items
- * @returns {(T & { rawLink: string })[]}
+ * @returns {(T & { rawLinks: string[] })[]}
  */
 export function uniqueByCanonicalUrl(items) {
-  const seen = new Set();
-  const out = [];
+  const byLink = new Map();
   for (const item of items) {
     const link = canonicalUrl(item.link);
-    if (seen.has(link)) continue;
-    seen.add(link);
-    out.push({ ...item, link, rawLink: item.link });
+    if (!link) continue;
+    const kept = byLink.get(link);
+    if (kept) {
+      if (!kept.rawLinks.includes(item.link)) kept.rawLinks.push(item.link);
+      continue;
+    }
+    byLink.set(link, { ...item, link, rawLinks: [item.link] });
   }
-  return out;
+  return [...byLink.values()];
 }
 
-/** Every URL to look up for these items: canonical and original forms. */
+/** Every URL to look up for these items: canonical and all original forms. */
 export function lookupUrls(items) {
-  return [...new Set(items.flatMap((item) => [item.link, item.rawLink]).filter(Boolean))];
+  return [...new Set(items.flatMap((item) => [item.link, ...item.rawLinks]).filter(Boolean))];
 }
 
 /**
- * Items whose canonical OR original link is not already stored. Matching the
- * original too means a candidate saved before canonicalization (stored with
- * its tracking params) still counts as known when its feed link is stable.
+ * Items none of whose links (canonical or original) are already stored.
+ * Matching originals too means a candidate saved before canonicalization
+ * (stored with its tracking params) still counts as known.
  */
 export function newItemsOnly(items, existingUrls) {
-  return items.filter((item) => !existingUrls.has(item.link) && !existingUrls.has(item.rawLink));
+  return items.filter((item) =>
+    !existingUrls.has(item.link) && !item.rawLinks.some((raw) => existingUrls.has(raw)));
+}
+
+/**
+ * Keeps one candidate per canonical URL — the last one in the given order
+ * (callers pass candidates oldest-first, so the newest wins). Older copies of
+ * the same article, stored under different raw URLs before canonicalization,
+ * would otherwise each be promoted. Result keeps the input's relative order.
+ *
+ * @template {{ url: string }} T
+ * @param {T[]} candidates
+ * @returns {T[]}
+ */
+export function newestPerCanonicalUrl(candidates) {
+  const lastIndex = new Map();
+  candidates.forEach((c, i) => lastIndex.set(canonicalUrl(c.url), i));
+  return candidates.filter((c, i) => lastIndex.get(canonicalUrl(c.url)) === i);
 }

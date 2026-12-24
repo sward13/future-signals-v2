@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { canonicalUrl, lookupUrls, newItemsOnly, uniqueByCanonicalUrl } from './canonical-url.js';
+import { canonicalUrl, lookupUrls, newItemsOnly, newestPerCanonicalUrl, uniqueByCanonicalUrl } from './canonical-url.js';
 
 // Real prod links (2026-12): the same PubMed paper, fetched on consecutive days.
 // Only the tracking params differ (ff= is the fetch timestamp), so the scanner's
@@ -78,8 +78,8 @@ test('uniqueByCanonicalUrl canonicalizes links and drops repeats within one feed
     { title: 'B', link: 'https://example.com/b?utm_medium=rss' },
   ];
   assert.deepEqual(uniqueByCanonicalUrl(items), [
-    { title: 'A', link: 'https://pubmed.ncbi.nlm.nih.gov/42909227/', rawLink: PUBMED_DAY_1 },
-    { title: 'B', link: 'https://example.com/b', rawLink: 'https://example.com/b?utm_medium=rss' },
+    { title: 'A', link: 'https://pubmed.ncbi.nlm.nih.gov/42909227/', rawLinks: [PUBMED_DAY_1, PUBMED_DAY_2] },
+    { title: 'B', link: 'https://example.com/b', rawLinks: ['https://example.com/b?utm_medium=rss'] },
   ]);
   // Input items are not mutated.
   assert.equal(items[0].link, PUBMED_DAY_1);
@@ -103,4 +103,30 @@ test('an item is known if either its canonical or its original link is stored', 
   ].sort());
   const existing = new Set([STAT_RAW, 'https://pubmed.ncbi.nlm.nih.gov/42909227/']);
   assert.deepEqual(newItemsOnly(items, existing).map((i) => i.link), ['https://example.com/new']);
+});
+
+test('a repeat in one feed is still recognized by its own original link', () => {
+  // The feed lists the paper twice; only the SECOND raw link was stored before.
+  const items = uniqueByCanonicalUrl([{ link: PUBMED_DAY_1 }, { link: PUBMED_DAY_2 }]);
+  assert.equal(items.length, 1);
+  assert.ok(lookupUrls(items).includes(PUBMED_DAY_2));
+  assert.deepEqual(newItemsOnly(items, new Set([PUBMED_DAY_2])), []);
+});
+
+test('blank links are dropped', () => {
+  assert.deepEqual(uniqueByCanonicalUrl([{ link: '   ' }, { link: '' }]), []);
+});
+
+test('a ? inside the fragment is not treated as a query string', () => {
+  assert.equal(canonicalUrl('https://example.com/app#/post?utm_source=x'), 'https://example.com/app#/post?utm_source=x');
+  assert.equal(canonicalUrl('https://example.com/a?utm_source=x#/p?q=1'), 'https://example.com/a#/p?q=1');
+});
+
+test('newestPerCanonicalUrl keeps only the newest copy of each article, in order', () => {
+  const rows = [
+    { id: 'old', url: PUBMED_DAY_1 },
+    { id: 'other', url: 'https://example.com/z' },
+    { id: 'new', url: 'https://pubmed.ncbi.nlm.nih.gov/42909227/' },
+  ];
+  assert.deepEqual(newestPerCanonicalUrl(rows).map((r) => r.id), ['other', 'new']);
 });

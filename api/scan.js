@@ -23,6 +23,15 @@ const parser = new Parser({
 });
 
 const MAX_CANDIDATES_PER_SOURCE = 20;
+const LOOKUP_CHUNK = 10;
+
+// An unparseable pubDate made toISOString() throw and lost the source's whole
+// batch; a bad date now just becomes null.
+function parsePubDate(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
 const SOURCE_CONCURRENCY = 10;     // parallel RSS fetches at a time
 
 // ── Source URL validation (same rules as api/scrape.js) ──────────────────────
@@ -117,12 +126,20 @@ async function processSource(source, results, fastParams) {
     // Batch dedup: one query for all URLs in this feed. Looks up both the
     // canonical and the original link, so candidates stored before
     // canonicalization (with tracking params) still match.
-    const { data: existing } = await supabase
-      .from('candidates')
-      .select('url')
-      .in('url', lookupUrls(items));
-
-    const existingUrls = new Set((existing || []).map((r) => r.url));
+    // Chunked: raw PubMed links run ~350 characters, and 20 items × (raw +
+    // canonical) in one GET can exceed URL length limits. A failed lookup
+    // skips the source rather than treating every item as new (which would
+    // spend a relevance call on each).
+    const existingUrls = new Set();
+    const urls = lookupUrls(items);
+    for (let i = 0; i < urls.length; i += LOOKUP_CHUNK) {
+      const { data: existing, error: lookupError } = await supabase
+        .from('candidates')
+        .select('url')
+        .in('url', urls.slice(i, i + LOOKUP_CHUNK));
+      if (lookupError) throw new Error(`dedup lookup failed: ${lookupError.message}`);
+      for (const r of existing ?? []) existingUrls.add(r.url);
+    }
     const newItems = newItemsOnly(items, existingUrls);
 
     if (newItems.length > 0) {
@@ -168,7 +185,7 @@ async function processSource(source, results, fastParams) {
             source_id: source.id,
             title: item.title.trim(),
             url: item.link,
-            published_at: item.pubDate ? new Date(item.pubDate).toISOString() : null,
+            published_at: parsePubDate(item.pubDate),
             summary_raw: item.contentSnippet || item.summary || null,
             status: 'pending',
           })),

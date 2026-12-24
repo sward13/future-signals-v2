@@ -1,3 +1,4 @@
+import { newestPerCanonicalUrl } from '../server-lib/canonical-url.js';
 import { createClient } from '@supabase/supabase-js';
 import OpenAI from 'openai';
 import {
@@ -113,7 +114,10 @@ export default async function handler(req, res) {
       candFrom += PAGE_SIZE;
     }
 
-    const allCandidates = candidateRows
+    // One candidate per article: older copies stored under different raw URLs
+    // (before scan.js canonicalized links) would otherwise each be promoted.
+    // candidateRows is oldest-first, so the newest copy is the one kept.
+    const allCandidates = newestPerCanonicalUrl(candidateRows)
       .map(c => ({
         ...c,
         embedding: typeof c.embedding === 'string' ? JSON.parse(c.embedding) : c.embedding,
