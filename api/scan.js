@@ -146,10 +146,11 @@ async function processSource(source, results, fastParams) {
     // but before the "nothing new" early returns: with dedup working, a healthy
     // feed often has nothing new, and check-scanner-health reads a stale
     // last_fetched_at as a dead source. An empty or broken feed stays unstamped.
-    await supabase
+    const { error: stampError } = await supabase
       .from('sources')
       .update({ last_fetched_at: new Date().toISOString() })
       .eq('id', source.id);
+    if (stampError) results.errors.push(`Source ${source.name}: last_fetched_at update failed — ${stampError.message}`);
 
     if (newItems.length > 0) {
       // Change 3: URL pattern filter — synchronous, no API cost

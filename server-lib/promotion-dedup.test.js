@@ -87,7 +87,7 @@ test("true when the workspace already has multiple copies (no .single() error pa
 test("every query is scoped to the destination workspace", async () => {
   const db = fakeClient([]);
   await workspaceHasCandidate(db, { workspaceId: WS, sourceUrl: URL, candidateId: "c1" });
-  assert.equal(db.calls.length, 2);
+  assert.ok(db.calls.length >= 2);
   for (const filters of db.calls) assert.deepEqual(filters[0], ["workspace_id", WS]);
 });
 
@@ -152,4 +152,11 @@ test("a backslash in the URL doesn't break the match", async () => {
 test("a blank sourceUrl skips the URL check instead of matching everything", async () => {
   const db = fakeClient([{ id: "m", workspace_id: WS, source_url: "", metadata: {} }]);
   assert.equal(await workspaceHasCandidate(db, { workspaceId: WS, sourceUrl: "   ", candidateId: "c" }), false);
+});
+
+test("an exact URL match returns before the prefix scan", async () => {
+  const db = fakeClient([{ id: "m", workspace_id: WS, source_url: STAT_CANON, metadata: {} }]);
+  assert.equal(await workspaceHasCandidate(db, { workspaceId: WS, sourceUrl: STAT_CANON }), true);
+  assert.equal(db.calls.length, 1);
+  assert.deepEqual(db.calls[0], [["workspace_id", WS], ["source_url", STAT_CANON]]);
 });

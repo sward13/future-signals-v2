@@ -420,7 +420,7 @@ export default async function handler(req, res) {
           .eq('id', candidate.source_id)
           .single();
 
-        await supabase.from('inputs').insert({
+        const { error: insertError } = await supabase.from('inputs').insert({
           workspace_id: project.workspace_id,
           project_id: null,
           name: candidate.title,
@@ -449,6 +449,8 @@ export default async function handler(req, res) {
             classification: topProject.classification,
           },
         });
+        // A failed insert must not mark the candidate promoted (caught below).
+        if (insertError) throw new Error(`input insert failed: ${insertError.message}`);
 
         results.candidates_promoted++;
 

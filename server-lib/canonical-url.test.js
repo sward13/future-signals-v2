@@ -139,3 +139,9 @@ test('firstPerCanonicalUrl keeps the first item per article', () => {
   ];
   assert.deepEqual(rows.filter(firstPerCanonicalUrl((r) => r.u)).map((r) => r.id), ['best', 'x']);
 });
+
+test('items without a URL are never treated as copies of each other', () => {
+  const rows = [{ id: 'a', u: null }, { id: 'b', u: null }, { id: 'c', u: '' }, { id: 'd', u: '' }];
+  assert.deepEqual(rows.filter(firstPerCanonicalUrl((r) => r.u)).map((r) => r.id), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(newestPerCanonicalUrl([{ id: 'a', url: null }, { id: 'b', url: null }]).map((r) => r.id), ['a', 'b']);
+});

@@ -136,8 +136,9 @@ export function newItemsOnly(items, existingUrls) {
  */
 export function newestPerCanonicalUrl(candidates) {
   const lastIndex = new Map();
-  candidates.forEach((c, i) => lastIndex.set(canonicalUrl(c.url), i));
-  return candidates.filter((c, i) => lastIndex.get(canonicalUrl(c.url)) === i);
+  candidates.forEach((c, i) => { const k = canonicalUrl(c.url); if (k) lastIndex.set(k, i); });
+  // No URL → nothing to dedup on; keep it.
+  return candidates.filter((c, i) => { const k = canonicalUrl(c.url); return !k || lastIndex.get(k) === i; });
 }
 
 /**
@@ -152,6 +153,7 @@ export function firstPerCanonicalUrl(getUrl) {
   const seen = new Set();
   return (item) => {
     const key = canonicalUrl(getUrl(item));
+    if (!key) return true; // no URL → nothing to dedup on; keep it
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

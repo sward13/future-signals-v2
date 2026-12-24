@@ -40,6 +40,20 @@ export async function workspaceHasCandidate(supabase, { workspaceId, sourceUrl, 
   // PostgREST's or() syntax.
   const canonical = sourceUrl ? canonicalUrl(sourceUrl) : '';
   if (canonical) {
+    // Fast path: an exact match on the canonical or the given URL (the common
+    // case) is one indexed-equality query; the paged prefix scan below runs
+    // only when both miss.
+    for (const exact of new Set([canonical, sourceUrl.trim()])) {
+      const { data, error } = await supabase
+        .from('inputs')
+        .select('id')
+        .eq('workspace_id', workspaceId)
+        .eq('source_url', exact)
+        .limit(1);
+      if (error) throw new Error(`dedup check on source_url failed: ${error.message}`);
+      if (data && data.length > 0) return true;
+    }
+
     // Prefix for LIKE: the base, cut at any backslash (LIKE's escape char).
     // Deliberately not escaped otherwise: a `%`/`_` in a URL only widens the
     // match, never excludes the literal URL, and the canonical comparison
