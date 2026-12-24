@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import OpenAI from 'openai';
 import Parser from 'rss-parser';
+import { uniqueByCanonicalUrl } from '../server-lib/canonical-url.js';
 import { cronSecretOk } from '../server-lib/cron-auth.js';
 import { chatParams } from '../server-lib/ai-models.js';
 import { MAX_COMPLETION_TOKENS, RELEVANCE_SYSTEM_PROMPT, parseRelevanceAnswer, scannerUserMessage } from '../server-lib/ai-prompts.js';
@@ -102,9 +103,14 @@ async function processSource(source, results, fastParams) {
     const feed = await parser.parseURL(source.url);
     results.sources_processed++;
 
-    const items = feed.items
-      .slice(0, MAX_CANDIDATES_PER_SOURCE)
-      .filter((item) => item.link && item.title && typeof item.title !== 'object');
+    // Links are canonicalized (tracking params stripped) before dedup and
+    // insert — PubMed's per-fetch params otherwise make one paper a new URL
+    // every day. Also drops repeats within this feed. See server-lib/canonical-url.js.
+    const items = uniqueByCanonicalUrl(
+      feed.items
+        .slice(0, MAX_CANDIDATES_PER_SOURCE)
+        .filter((item) => item.link && item.title && typeof item.title !== 'object'),
+    );
 
     if (items.length === 0) return;
 
